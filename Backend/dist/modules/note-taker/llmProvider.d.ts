@@ -32,7 +32,7 @@ export interface CheckpointAuditInput {
     accumulatedNotesMarkdown: string;
 }
 export interface LLMProvider {
-    readonly mode: 'openai_compatible' | 'deterministic_local';
+    readonly mode: 'openrouter_free' | 'openrouter' | 'deterministic_local';
     embed(text: string, stage: string): Promise<number[]>;
     classifyBoundary(input: BoundaryClassificationInput): Promise<BoundaryClassificationOutput>;
     synthesizePage(input: SynthesisInput): Promise<PageNote>;
@@ -62,9 +62,9 @@ export declare class DeterministicLocalProvider implements LLMProvider {
  * OpenAI-compatible HTTP provider using native Node fetch.
  * Automatically falls back cleanly to deterministic parsing if a single non-fatal call fails.
  */
-export declare class OpenAICompatibleProvider implements LLMProvider {
+export declare class OpenRouterProvider implements LLMProvider {
     private readonly config;
-    readonly mode: "openai_compatible";
+    readonly mode: 'openrouter_free' | 'openrouter';
     private tracker;
     private fallback;
     constructor(config: {
@@ -73,8 +73,11 @@ export declare class OpenAICompatibleProvider implements LLMProvider {
         model: string;
         fastModel: string;
         embeddingModel: string;
+        siteUrl: string;
+        appName: string;
         maxLlmCalls: number;
     });
+    private getHeaders;
     private chatJson;
     embed(text: string, stage: string): Promise<number[]>;
     classifyBoundary(input: BoundaryClassificationInput): Promise<BoundaryClassificationOutput>;

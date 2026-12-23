@@ -4,6 +4,7 @@ import path from 'node:path';
 import { Router } from 'express';
 import { z } from 'zod';
 import { appendLectureExport, getDbMode, getLectureById, listLectures, saveLecture, } from '../db.js';
+import { requireAuth } from '../middleware/auth.js';
 import { LectureInputSchema, runNoteTakerPipeline, } from '../modules/note-taker/index.js';
 import { LayoutQAError, RenderValidationError, TEMPLATE_LIBRARY, TemplateIdSchema, listExportsForLecture, previewRenderedLecture, renderLectureToPdf, runStageASelectTemplate, } from '../modules/renderer/index.js';
 import { fetchTranscriptViaPython, normalizeToLectureInput, } from '../services/transcriptClient.js';
@@ -33,11 +34,19 @@ const SAMPLE_LECTURE_INPUT = {
         { start: 402, duration: 25, text: 'Key takeaway: peel composite functions from the outside in, like layers of an onion, and stop only when you reach x.' },
     ],
 };
+/* ===========================
+ * Public metadata endpoints
+ * =========================== */
 apiRouter.get('/health', (_req, res) => {
     res.json({
         ok: true,
         database: getDbMode(),
-        llm_mode: process.env.OPENAI_API_KEY?.trim() ? 'openai_compatible' : 'deterministic_local',
+        auth: 'jwt_mongodb',
+        llm_mode: process.env.OPENROUTER_API_KEY?.trim()
+            ? (process.env.LLM_MODEL?.trim() || 'openrouter/free').includes('/free')
+                ? 'openrouter_free'
+                : 'openrouter'
+            : 'deterministic_local',
         templates: TEMPLATE_LIBRARY.map((t) => t.id),
     });
 });
@@ -47,12 +56,15 @@ apiRouter.get('/templates', (_req, res) => {
 apiRouter.get('/sample-lecture', (_req, res) => {
     res.json(SAMPLE_LECTURE_INPUT);
 });
-apiRouter.get('/lectures', async (_req, res) => {
-    const lectures = await listLectures();
+/* ===================================================
+ * Protected endpoints (require valid Bearer JWT)
+ * =================================================== */
+apiRouter.get('/lectures', requireAuth, async (req, res) => {
+    const lectures = await listLectures(req.user.id);
     res.json({ lectures });
 });
-apiRouter.get('/lectures/:id', async (req, res) => {
-    const lecture = await getLectureById(String(req.params.id));
+apiRouter.get('/lectures/:id', requireAuth, async (req, res) => {
+    const lecture = await getLectureById(String(req.params.id), req.user.id);
     if (!lecture) {
         res.status(404).json({ error: 'Lecture not found.' });
         return;
@@ -70,7 +82,7 @@ const TranscribeBodySchema = z.object({
 /**
  * Step 1 (Transcript-PRD via Python) -> optionally immediately run Module 1 Note-Taker.
  */
-apiRouter.post('/transcripts/youtube', async (req, res) => {
+apiRouter.post('/transcripts/youtube', requireAuth, async (req, res) => {
     const parsed = TranscribeBodySchema.safeParse(req.body);
     if (!parsed.success) {
         res.status(400).json({ error: 'Invalid request body', details: parsed.error.issues });
@@ -89,6 +101,7 @@ apiRouter.post('/transcripts/youtube', async (req, res) => {
         const result = await runNoteTakerPipeline(lectureInput);
         const stored = {
             id: `lec_${crypto.randomBytes(6).toString('hex')}`,
+            userId: req.user.id,
             transcript_source: transcript.source,
             created_at: new Date().toISOString(),
             exports: [],
@@ -106,7 +119,7 @@ apiRouter.post('/transcripts/youtube', async (req, res) => {
 /**
  * Run Module 1 Note-Taker (Stages 0–7) from uploaded/pasted transcript JSON or sample lecture.
  */
-apiRouter.post('/note-taker/run', async (req, res) => {
+apiRouter.post('/note-taker/run', requireAuth, async (req, res) => {
     const body = req.body?.useSample ? SAMPLE_LECTURE_INPUT : req.body;
     const parsed = LectureInputSchema.safeParse(body);
     if (!parsed.success) {
@@ -122,6 +135,7 @@ apiRouter.post('/note-taker/run', async (req, res) => {
         });
         const stored = {
             id: `lec_${crypto.randomBytes(6).toString('hex')}`,
+            userId: req.user.id,
             transcript_source: req.body?.useSample ? 'sample' : 'uploaded_json',
             created_at: new Date().toISOString(),
             exports: [],
@@ -137,9 +151,107 @@ apiRouter.post('/note-taker/run', async (req, res) => {
     }
 });
 /**
+ * Unified single-call full pipeline API:
+ *   POST /api/pipeline/run
+ * Accepts one of:
+ *   - { youtubeUrl, title?, course?, template_id?, exportPdf? }
+ *   - { useSample: true, template_id?, exportPdf? }
+ *   - { video_id, title, transcript, template_id?, exportPdf? }
+ * Executes Transcript-Pipeline (if YouTube URL) -> Module 1 (Stages 0–7) -> Module 2 preview/PDF.
+ */
+apiRouter.post('/pipeline/run', requireAuth, async (req, res) => {
+    try {
+        const userId = req.user.id;
+        const exportPdf = Boolean(req.body?.exportPdf);
+        const templateIdRaw = req.body?.template_id;
+        const templateId = templateIdRaw ? TemplateIdSchema.parse(templateIdRaw) : undefined;
+        let lectureInput;
+        let transcriptSource = 'uploaded_json';
+        if (req.body?.useSample) {
+            lectureInput = LectureInputSchema.parse(SAMPLE_LECTURE_INPUT);
+            transcriptSource = 'sample';
+        }
+        else if (typeof req.body?.youtubeUrl === 'string' && req.body.youtubeUrl.trim()) {
+            const transcript = await fetchTranscriptViaPython(req.body.youtubeUrl.trim(), {
+                model: req.body?.model,
+                forceFallback: Boolean(req.body?.forceFallback),
+            });
+            lectureInput = normalizeToLectureInput(transcript, req.body?.title, req.body?.course);
+            transcriptSource = transcript.source;
+        }
+        else {
+            const parsed = LectureInputSchema.safeParse(req.body);
+            if (!parsed.success) {
+                res.status(400).json({
+                    error: 'Provide youtubeUrl, useSample: true, or valid LectureInput JSON.',
+                    details: parsed.error.issues,
+                });
+                return;
+            }
+            lectureInput = parsed.data;
+        }
+        const result = await runNoteTakerPipeline(lectureInput, {
+            config: req.body?.config,
+        });
+        const lecture = {
+            id: `lec_${crypto.randomBytes(6).toString('hex')}`,
+            userId,
+            transcript_source: transcriptSource,
+            created_at: new Date().toISOString(),
+            exports: [],
+            ...result,
+        };
+        const preview = previewRenderedLecture(lecture.render_document, templateId);
+        // Persist the notes before attempting the PDF, so a render failure (e.g. no Chrome,
+        // Layout QA rejection) never throws away a completed transcription + note-taking run.
+        await saveLecture(lecture);
+        let pdfExport = null;
+        let exportError = null;
+        if (exportPdf) {
+            try {
+                const record = await renderLectureToPdf(lecture.render_document, {
+                    templateId: preview.selection.template_id,
+                    exportsDir: EXPORTS_DIR(),
+                });
+                await appendLectureExport(lecture.id, userId, record);
+                lecture.exports.unshift(record);
+                pdfExport = {
+                    ...record,
+                    download_url: `/api/exports/${encodeURIComponent(record.file)}`,
+                };
+            }
+            catch (err) {
+                exportError = err instanceof Error ? err.message : 'PDF export failed.';
+            }
+        }
+        res.status(201).json({
+            lecture,
+            preview: {
+                selection: preview.selection,
+                stats: preview.context.stats,
+            },
+            export: pdfExport,
+            export_error: exportError,
+        });
+    }
+    catch (err) {
+        if (err instanceof RenderValidationError) {
+            res.status(400).json({ error: err.message, issues: err.issues });
+            return;
+        }
+        if (err instanceof LayoutQAError) {
+            res.status(422).json({ error: err.message, qa_report: err.report });
+            return;
+        }
+        res.status(500).json({
+            error: err instanceof Error ? err.message : 'Unified pipeline failed.',
+        });
+    }
+});
+/**
  * Module 2 Stage A: Inspect deterministic template heuristic recommendation.
  */
-apiRouter.post('/renderer/recommend', (req, res) => {
+apiRouter.post('/renderer/recommend', requireAuth, (req, res) => {
     try {
         const renderDoc = req.body?.render_document ?? req.body;
         const selection = runStageASelectTemplate(renderDoc);
@@ -161,11 +273,11 @@ apiRouter.post('/renderer/recommend', (req, res) => {
 /**
  * Module 2 Stage A -> B -> HTML Preview (zero LLM calls, instant template switching).
  */
-apiRouter.post('/renderer/preview', async (req, res) => {
+apiRouter.post('/renderer/preview', requireAuth, async (req, res) => {
     try {
         let renderDoc = req.body?.render_document;
         if (!renderDoc && req.body?.lectureId) {
-            const lecture = await getLectureById(String(req.body.lectureId));
+            const lecture = await getLectureById(String(req.body.lectureId), req.user.id);
             if (!lecture) {
                 res.status(404).json({ error: 'Lecture not found.' });
                 return;
@@ -198,12 +310,12 @@ apiRouter.post('/renderer/preview', async (req, res) => {
 /**
  * Module 2 Stages A–E: Render, run Layout QA, and save versioned PDF atomically.
  */
-apiRouter.post('/renderer/export', async (req, res) => {
+apiRouter.post('/renderer/export', requireAuth, async (req, res) => {
     try {
         const lectureId = req.body?.lectureId ? String(req.body.lectureId) : null;
         let renderDoc = req.body?.render_document;
         if (!renderDoc && lectureId) {
-            const lecture = await getLectureById(lectureId);
+            const lecture = await getLectureById(lectureId, req.user.id);
             if (!lecture) {
                 res.status(404).json({ error: 'Lecture not found.' });
                 return;
@@ -219,7 +331,7 @@ apiRouter.post('/renderer/export', async (req, res) => {
             skipCache,
         });
         if (lectureId) {
-            await appendLectureExport(lectureId, record);
+            await appendLectureExport(lectureId, req.user.id, record);
         }
         res.status(record.cached ? 200 : 201).json({
             ...record,
@@ -238,7 +350,7 @@ apiRouter.post('/renderer/export', async (req, res) => {
         res.status(500).json({ error: err instanceof Error ? err.message : 'PDF export failed.' });
     }
 });
-apiRouter.get('/exports', (req, res) => {
+apiRouter.get('/exports', requireAuth, (req, res) => {
     const title = typeof req.query.title === 'string' ? req.query.title : undefined;
     const records = listExportsForLecture(EXPORTS_DIR(), title).map((r) => ({
         ...r,
@@ -246,7 +358,7 @@ apiRouter.get('/exports', (req, res) => {
     }));
     res.json({ exports: records });
 });
-apiRouter.get('/exports/:filename', (req, res) => {
+apiRouter.get('/exports/:filename', requireAuth, (req, res) => {
     const filename = path.basename(String(req.params.filename));
     if (!filename.endsWith('.pdf')) {
         res.status(400).json({ error: 'Only PDF exports can be downloaded.' });

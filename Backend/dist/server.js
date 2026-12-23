@@ -3,11 +3,16 @@ import 'dotenv/config';
 import express from 'express';
 import { connectDatabase } from './db.js';
 import { apiRouter } from './routes/api.js';
+import { authRouter } from './routes/auth.js';
 const PORT = Number(process.env.PORT) || 5000;
 const CORS_ORIGIN = process.env.CORS_ORIGIN?.trim() || 'http://localhost:5173';
-const app = express();
-app.use(cors({ origin: CORS_ORIGIN === '*' ? true : CORS_ORIGIN.split(',').map((s) => s.trim()) }));
+export const app = express();
+app.use(cors({
+    origin: CORS_ORIGIN === '*' ? true : CORS_ORIGIN.split(',').map((s) => s.trim()),
+    credentials: true,
+}));
 app.use(express.json({ limit: '15mb' }));
+app.use('/api/auth', authRouter);
 app.use('/api', apiRouter);
 app.use((err, _req, res, _next) => {
     console.error('[server] Unhandled error:', err);
@@ -21,8 +26,13 @@ async function bootstrap() {
         console.log(`[server] Drew Backend listening on http://localhost:${PORT} (db=${dbMode})`);
     });
 }
-bootstrap().catch((err) => {
-    console.error('[server] Failed to bootstrap:', err);
-    process.exit(1);
-});
+// Start server only when executed directly (allows importing `app` in tests)
+const isDirectRun = typeof process.argv[1] === 'string' &&
+    (process.argv[1].endsWith('server.js') || process.argv[1].endsWith('server.ts'));
+if (isDirectRun) {
+    bootstrap().catch((err) => {
+        console.error('[server] Failed to bootstrap:', err);
+        process.exit(1);
+    });
+}
 //# sourceMappingURL=server.js.map

@@ -4,6 +4,7 @@ import type { ExportRecord } from '../modules/renderer/types.js';
 
 export interface StoredLecture extends NoteTakerResult {
   id: string;
+  userId: string;
   transcript_source: 'youtube_captions' | 'faster_whisper_local' | 'uploaded_json' | 'sample';
   created_at: string;
   exports: ExportRecord[];
@@ -12,6 +13,7 @@ export interface StoredLecture extends NoteTakerResult {
 const LectureDocSchema = new Schema(
   {
     id: { type: String, required: true, unique: true, index: true },
+    userId: { type: String, required: true, index: true },
     video_id: { type: String, required: true, index: true },
     title: { type: String, required: true },
     course: { type: String, required: true },
