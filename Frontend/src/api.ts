@@ -1,4 +1,6 @@
 import type {
+  AuthResponse,
+  AuthUser,
   ExportRecord,
   HealthResponse,
   LectureSummary,
@@ -9,21 +11,86 @@ import type {
   TemplateMetadata,
 } from './types';
 
+const TOKEN_STORAGE_KEY = 'drew_auth_token';
+
+export function getStoredToken(): string | null {
+  try {
+    return localStorage.getItem(TOKEN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredToken(token: string | null): void {
+  try {
+    if (token) {
+      localStorage.setItem(TOKEN_STORAGE_KEY, token);
+    } else {
+      localStorage.removeItem(TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+/**
+ * Append JWT query parameter for direct browser PDF links (protected by requireAuth).
+ */
+export function withAuthTokenUrl(url: string): string {
+  const token = getStoredToken();
+  if (!token) return url;
+  const sep = url.includes('?') ? '&' : '?';
+  return `${url}${sep}token=${encodeURIComponent(token)}`;
+}
+
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const token = getStoredToken();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...((init?.headers as Record<string, string> | undefined) ?? {}),
+  };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
   const res = await fetch(url, {
-    headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
     ...init,
+    headers,
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
+    if (res.status === 401 && token && !url.startsWith('/api/auth/login')) {
+      setStoredToken(null);
+      window.dispatchEvent(new Event('drew:unauthorized'));
+    }
     throw new Error((data as { error?: string }).error || `Request failed (${res.status})`);
   }
   return data as T;
 }
 
 export const api = {
+  // Public
   health: () => requestJson<HealthResponse>('/api/health'),
   templates: () => requestJson<{ templates: TemplateMetadata[] }>('/api/templates'),
+
+  // Authentication (MongoDB + JWT)
+  register: (body: { name: string; email: string; password: string }) =>
+    requestJson<AuthResponse>('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  login: (body: { email: string; password: string }) =>
+    requestJson<AuthResponse>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  me: () => requestJson<{ user: AuthUser }>('/api/auth/me'),
+  logout: () =>
+    requestJson<{ ok: boolean }>('/api/auth/logout', {
+      method: 'POST',
+    }),
+
+  // Protected Pipeline & Lecture endpoints
   listLectures: () => requestJson<{ lectures: LectureSummary[] }>('/api/lectures'),
   getLecture: (id: string) => requestJson<StoredLecture>(`/api/lectures/${encodeURIComponent(id)}`),
   runSampleNoteTaker: () =>
@@ -41,6 +108,26 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ ...body, runNoteTaker: true }),
     }),
+  runFullPipeline: (body: {
+    youtubeUrl?: string;
+    useSample?: boolean;
+    title?: string;
+    course?: string;
+    template_id?: TemplateId;
+    exportPdf?: boolean;
+  }) =>
+    requestJson<{
+      lecture: StoredLecture;
+      preview: Pick<PreviewResponse, 'selection' | 'stats'>;
+      export: ExportRecord | null;
+      export_error?: string | null;
+    }>(
+      '/api/pipeline/run',
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }
+    ),
   preview: (params: { lectureId?: string; render_document?: RenderDocument; template_id?: TemplateId }) =>
     requestJson<PreviewResponse>('/api/renderer/preview', {
       method: 'POST',

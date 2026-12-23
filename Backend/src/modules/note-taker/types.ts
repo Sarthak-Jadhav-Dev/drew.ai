@@ -368,7 +368,7 @@ export interface NoteTakerResult {
   duration_seconds: number;
   timestamp_confidence: TimestampConfidence;
   timestamp_warnings: string[];
-  provider_mode: 'openai_compatible' | 'deterministic_local';
+  provider_mode: 'openrouter_free' | 'openrouter' | 'deterministic_local';
   pages: LecturePage[];
   boundary_logs: BoundaryEvaluationLog[];
   page_notes: PageNote[];

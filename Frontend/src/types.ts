@@ -182,6 +182,20 @@ export interface PreviewResponse {
 export interface HealthResponse {
   ok: boolean;
   database: string;
+  auth?: string;
   llm_mode: string;
   templates: TemplateId[];
+}
+
+export interface AuthUser {
+  id: string;
+  name: string;
+  email: string;
+  role: 'user' | 'admin';
+  created_at: string;
+}
+
+export interface AuthResponse {
+  token: string;
+  user: AuthUser;
 }

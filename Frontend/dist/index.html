@@ -3,9 +3,19 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Drew — Context-Aware Lecture Note-Taker & PDF Renderer</title>
-    <script type="module" crossorigin src="/assets/index-CPujcde-.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-CPWOIMbx.css">
+    <meta name="description" content="drew.ai turns lecture videos into structured, citation-grounded study notes and clean PDFs." />
+    <title>drew.ai: Lecture videos into study notes</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet" />
+    <script>
+      try {
+        var t = localStorage.getItem('drew_theme');
+        if (t === 'dark' || (!t && matchMedia('(prefers-color-scheme: dark)').matches)) document.documentElement.classList.add('dark');
+      } catch (e) {}
+    </script>
+    <script type="module" crossorigin src="/assets/index-CkCu3Dv9.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-COmbOyRr.css">
   </head>
   <body>
     <div id="root"></div>

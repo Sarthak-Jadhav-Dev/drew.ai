@@ -1,7 +1,9 @@
 import mongoose from 'mongoose';
 import { LectureModel } from './models/lectureModel.js';
+import { UserModel } from './models/userModel.js';
 let usingMongo = false;
-const memoryStore = new Map();
+const memoryLectures = new Map();
+const memoryUsers = new Map();
 export async function connectDatabase() {
     const uri = process.env.MONGODB_URI?.trim();
     if (!uri) {
@@ -23,18 +25,59 @@ export async function connectDatabase() {
 export function getDbMode() {
     return usingMongo ? 'mongodb' : 'in-memory';
 }
+/* ===========================
+ * Users (MongoDB + fallback)
+ * =========================== */
+export async function createUser(user) {
+    const normalized = { ...user, email: user.email.toLowerCase().trim() };
+    if (usingMongo) {
+        await UserModel.create(normalized);
+        return normalized;
+    }
+    for (const existing of memoryUsers.values()) {
+        if (existing.email === normalized.email) {
+            throw new Error('DUPLICATE_EMAIL');
+        }
+    }
+    memoryUsers.set(normalized.id, normalized);
+    return normalized;
+}
+export async function findUserByEmail(email) {
+    const normalized = email.toLowerCase().trim();
+    if (usingMongo) {
+        const doc = await UserModel.findOne({ email: normalized }).lean();
+        return doc ?? null;
+    }
+    for (const user of memoryUsers.values()) {
+        if (user.email === normalized)
+            return user;
+    }
+    return null;
+}
+export async function findUserById(id) {
+    if (usingMongo) {
+        const doc = await UserModel.findOne({ id }).lean();
+        return doc ?? null;
+    }
+    return memoryUsers.get(id) ?? null;
+}
+/* ==============================
+ * Lectures (scoped by userId)
+ * ============================== */
 export async function saveLecture(lecture) {
     if (usingMongo) {
-        await LectureModel.findOneAndUpdate({ id: lecture.id }, lecture, { upsert: true, new: true, lean: true });
+        await LectureModel.findOneAndUpdate({ id: lecture.id, userId: lecture.userId }, lecture, { upsert: true, new: true, lean: true });
         return lecture;
     }
-    memoryStore.set(lecture.id, lecture);
+    memoryLectures.set(lecture.id, lecture);
     return lecture;
 }
-export async function listLectures() {
+export async function listLectures(userId) {
     const docs = usingMongo
-        ? (await LectureModel.find().sort({ created_at: -1 }).lean())
-        : [...memoryStore.values()].sort((a, b) => b.created_at.localeCompare(a.created_at));
+        ? (await LectureModel.find({ userId }).sort({ created_at: -1 }).lean())
+        : [...memoryLectures.values()]
+            .filter((d) => d.userId === userId)
+            .sort((a, b) => b.created_at.localeCompare(a.created_at));
     return docs.map((d) => ({
         id: d.id,
         video_id: d.video_id,
@@ -52,15 +95,21 @@ export async function listLectures() {
         export_count: d.exports?.length ?? 0,
     }));
 }
-export async function getLectureById(id) {
+export async function getLectureById(id, userId) {
     if (usingMongo) {
-        const doc = await LectureModel.findOne({ id }).lean();
+        const filter = userId ? { id, userId } : { id };
+        const doc = await LectureModel.findOne(filter).lean();
         return doc ?? null;
     }
-    return memoryStore.get(id) ?? null;
+    const found = memoryLectures.get(id) ?? null;
+    if (!found)
+        return null;
+    if (userId && found.userId !== userId)
+        return null;
+    return found;
 }
-export async function appendLectureExport(lectureId, record) {
-    const existing = await getLectureById(lectureId);
+export async function appendLectureExport(lectureId, userId, record) {
+    const existing = await getLectureById(lectureId, userId);
     if (!existing)
         return null;
     const exportsList = [...(existing.exports ?? [])];
@@ -70,5 +119,10 @@ export async function appendLectureExport(lectureId, record) {
     }
     const updated = { ...existing, exports: exportsList };
     return saveLecture(updated);
+}
+/** Utility for tests to clear in-memory state between runs. */
+export function _clearInMemoryStoreForTests() {
+    memoryLectures.clear();
+    memoryUsers.clear();
 }
 //# sourceMappingURL=db.js.map

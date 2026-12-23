@@ -1,6 +1,7 @@
 import mongoose, { Schema } from 'mongoose';
 const LectureDocSchema = new Schema({
     id: { type: String, required: true, unique: true, index: true },
+    userId: { type: String, required: true, index: true },
     video_id: { type: String, required: true, index: true },
     title: { type: String, required: true },
     course: { type: String, required: true },

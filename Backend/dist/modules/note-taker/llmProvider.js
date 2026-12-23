@@ -342,25 +342,35 @@ export class DeterministicLocalProvider {
  * OpenAI-compatible HTTP provider using native Node fetch.
  * Automatically falls back cleanly to deterministic parsing if a single non-fatal call fails.
  */
-export class OpenAICompatibleProvider {
+export class OpenRouterProvider {
     config;
-    mode = 'openai_compatible';
+    mode;
     tracker;
     fallback;
     constructor(config) {
         this.config = config;
+        this.mode = config.model.includes('/free') ? 'openrouter_free' : 'openrouter';
         this.tracker = new CostTracker(config.maxLlmCalls);
         this.fallback = new DeterministicLocalProvider(config.maxLlmCalls);
     }
-    async chatJson(stage, model, systemPrompt, userPrompt, costPer1k = 0.0004) {
+    getHeaders() {
+        const headers = {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${this.config.apiKey}`,
+        };
+        if (this.config.siteUrl)
+            headers['HTTP-Referer'] = this.config.siteUrl;
+        if (this.config.appName)
+            headers['X-Title'] = this.config.appName;
+        return headers;
+    }
+    async chatJson(stage, model, systemPrompt, userPrompt, costPer1k = 0) {
         const estTokens = Math.ceil((systemPrompt.length + userPrompt.length) / 4) + 400;
-        this.tracker.record(stage, estTokens, costPer1k);
+        const isFree = model.includes('/free') || model.endsWith(':free');
+        this.tracker.record(stage, estTokens, isFree ? 0 : costPer1k);
         const res = await fetch(`${this.config.baseUrl.replace(/\/$/, '')}/chat/completions`, {
             method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${this.config.apiKey}`,
-            },
+            headers: this.getHeaders(),
             body: JSON.stringify({
                 model,
                 temperature: 0,
@@ -372,24 +382,25 @@ export class OpenAICompatibleProvider {
             }),
         });
         if (!res.ok) {
-            throw new Error(`LLM request failed (${res.status}): ${await res.text()}`);
+            throw new Error(`OpenRouter request failed (${res.status}): ${await res.text()}`);
         }
         const data = (await res.json());
         const content = data.choices?.[0]?.message?.content;
         if (!content) {
-            throw new Error('LLM returned empty content.');
+            throw new Error('OpenRouter returned empty content.');
         }
         return JSON.parse(content);
     }
     async embed(text, stage) {
-        this.tracker.record(`${stage}_embed`, Math.max(10, Math.ceil(text.length / 4)), 0.00002);
+        // OpenRouter /free route targets chat models; skip remote embedding calls unless explicitly configured
+        if (!this.config.embeddingModel) {
+            return computeDeterministicEmbedding(text, 256);
+        }
+        this.tracker.record(`${stage}_embed`, Math.max(10, Math.ceil(text.length / 4)), 0);
         try {
             const res = await fetch(`${this.config.baseUrl.replace(/\/$/, '')}/embeddings`, {
                 method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    Authorization: `Bearer ${this.config.apiKey}`,
-                },
+                headers: this.getHeaders(),
                 body: JSON.stringify({
                     model: this.config.embeddingModel,
                     input: text.slice(0, 8000),
@@ -477,14 +488,16 @@ export class OpenAICompatibleProvider {
     }
 }
 export function createLLMProvider(maxLlmCalls) {
-    const apiKey = process.env.OPENAI_API_KEY?.trim();
+    const apiKey = process.env.OPENROUTER_API_KEY?.trim();
     if (apiKey) {
-        return new OpenAICompatibleProvider({
+        return new OpenRouterProvider({
             apiKey,
-            baseUrl: process.env.OPENAI_BASE_URL?.trim() || 'https://api.openai.com/v1',
-            model: process.env.LLM_MODEL?.trim() || 'gpt-4o-mini',
-            fastModel: process.env.LLM_FAST_MODEL?.trim() || 'gpt-4o-mini',
-            embeddingModel: process.env.EMBEDDING_MODEL?.trim() || 'text-embedding-3-small',
+            baseUrl: process.env.OPENROUTER_BASE_URL?.trim() || 'https://openrouter.ai/api/v1',
+            model: process.env.LLM_MODEL?.trim() || 'openrouter/free',
+            fastModel: process.env.LLM_FAST_MODEL?.trim() || 'openrouter/free',
+            embeddingModel: process.env.EMBEDDING_MODEL?.trim() || '',
+            siteUrl: process.env.OPENROUTER_SITE_URL?.trim() || 'http://localhost:5173',
+            appName: process.env.OPENROUTER_APP_NAME?.trim() || 'drew.ai',
             maxLlmCalls,
         });
     }

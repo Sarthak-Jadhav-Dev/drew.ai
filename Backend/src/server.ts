@@ -3,14 +3,21 @@ import 'dotenv/config';
 import express from 'express';
 import { connectDatabase } from './db.js';
 import { apiRouter } from './routes/api.js';
+import { authRouter } from './routes/auth.js';
 
 const PORT = Number(process.env.PORT) || 5000;
 const CORS_ORIGIN = process.env.CORS_ORIGIN?.trim() || 'http://localhost:5173';
 
-const app = express();
-app.use(cors({ origin: CORS_ORIGIN === '*' ? true : CORS_ORIGIN.split(',').map((s) => s.trim()) }));
+export const app = express();
+app.use(
+  cors({
+    origin: CORS_ORIGIN === '*' ? true : CORS_ORIGIN.split(',').map((s) => s.trim()),
+    credentials: true,
+  })
+);
 app.use(express.json({ limit: '15mb' }));
 
+app.use('/api/auth', authRouter);
 app.use('/api', apiRouter);
 
 app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
@@ -27,7 +34,14 @@ async function bootstrap() {
   });
 }
 
-bootstrap().catch((err) => {
-  console.error('[server] Failed to bootstrap:', err);
-  process.exit(1);
-});
+// Start server only when executed directly (allows importing `app` in tests)
+const isDirectRun =
+  typeof process.argv[1] === 'string' &&
+  (process.argv[1].endsWith('server.js') || process.argv[1].endsWith('server.ts'));
+
+if (isDirectRun) {
+  bootstrap().catch((err) => {
+    console.error('[server] Failed to bootstrap:', err);
+    process.exit(1);
+  });
+}
