@@ -1,0 +1,332 @@
+/* Self-contained isolated stylesheet for the Concept-Map Sidebar template. */
+@page {
+  size: A4;
+  margin: 13mm 11mm 15mm 11mm;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background: #ffffff;
+  color: #1e1b4b;
+  font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  font-size: 9.2pt;
+  line-height: 1.45;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+.sheet {
+  width: 100%;
+  max-width: 100%;
+}
+
+.doc-header {
+  background: #1e1b4b;
+  color: #ffffff;
+  padding: 14px 18px;
+  border-radius: 6px;
+  margin-bottom: 14px;
+}
+
+.badge-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 6px;
+}
+
+.course-tag {
+  background: #4338ca;
+  color: #eef2ff;
+  font-size: 7.2pt;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 2px 8px;
+  border-radius: 3px;
+}
+
+.mode-tag {
+  font-size: 7.2pt;
+  color: #c7d2fe;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.doc-title {
+  margin: 0 0 6px 0;
+  font-size: 18pt;
+  line-height: 1.2;
+  color: #ffffff;
+}
+
+.doc-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  font-size: 8pt;
+  color: #c7d2fe;
+}
+
+/* Fixed non-overlapping CSS grid separating main column from persistent glossary sidebar */
+.workspace-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 67%) minmax(0, 30%);
+  column-gap: 3%;
+  align-items: start;
+  width: 100%;
+}
+
+.main-column {
+  min-width: 0;
+}
+
+.glossary-sidebar {
+  min-width: 0;
+  background: #f5f3ff;
+  border: 1px solid #ddd6fe;
+  border-radius: 6px;
+  padding: 10px 10px;
+}
+
+.sidebar-title {
+  margin: 0 0 8px 0;
+  font-size: 8.5pt;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #4c1d95;
+  border-bottom: 1.5px solid #c4b5fd;
+  padding-bottom: 4px;
+  break-after: avoid;
+}
+
+.concept-card {
+  background: #ffffff;
+  border: 1px solid #ddd6fe;
+  border-left: 3px solid #6d28d9;
+  border-radius: 4px;
+  padding: 7px 8px;
+  margin-bottom: 8px;
+  break-inside: avoid;
+}
+
+.concept-card:last-child {
+  margin-bottom: 0;
+}
+
+.concept-title-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4px;
+  margin-bottom: 3px;
+}
+
+.concept-card h3 {
+  margin: 0;
+  font-size: 8.2pt;
+  color: #2e1065;
+  line-height: 1.25;
+}
+
+.concept-page {
+  font-size: 6.8pt;
+  color: #6d28d9;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.concept-body {
+  font-size: 7.7pt;
+  color: #3b3556;
+  line-height: 1.38;
+}
+
+.concept-body p { margin: 0; }
+
+.empty-glossary {
+  font-size: 8pt;
+  color: #6b7280;
+  font-style: italic;
+  margin: 0;
+}
+
+.toc {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 5px;
+  padding: 8px 10px;
+  margin-bottom: 12px;
+  break-inside: avoid;
+}
+
+.toc-label {
+  font-size: 7pt;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #475569;
+  margin-bottom: 5px;
+}
+
+.toc-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.toc-chips a {
+  font-size: 7.5pt;
+  color: #3730a3;
+  background: #eef2ff;
+  border: 1px solid #c7d2fe;
+  padding: 2px 7px;
+  border-radius: 999px;
+  text-decoration: none;
+}
+
+.ref-card {
+  border: 1px solid #e2e8f0;
+  border-radius: 5px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  background: #ffffff;
+  break-inside: avoid;
+}
+
+.ref-definition { border-left: 3.5px solid #4f46e5; background: #fafafe; }
+.ref-example { border-left: 3.5px solid #059669; background: #f5fef9; }
+.ref-aside { border-left: 3.5px solid #d97706; background: #fffdf5; }
+.ref-correction { border-left: 3.5px solid #dc2626; background: #fef7f7; }
+
+.ref-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.ref-pill {
+  font-size: 6.8pt;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 1.5px 6px;
+  border-radius: 3px;
+}
+
+.pill-definition { background: #e0e7ff; color: #3730a3; }
+.pill-example { background: #d1fae5; color: #065f46; }
+.pill-aside { background: #fef3c7; color: #92400e; }
+.pill-correction { background: #fee2e2; color: #991b1b; }
+.pill-continuation { background: #f1f5f9; color: #475569; }
+
+.ref-callout {
+  font-size: 6.8pt;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: #92400e;
+  background: #fde68a;
+  padding: 1.5px 6px;
+  border-radius: 3px;
+}
+
+.ref-ts {
+  margin-left: auto;
+  font-size: 7.4pt;
+  color: #64748b;
+  text-decoration: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.section-heading {
+  margin: 0 0 5px 0;
+  font-size: 10.6pt;
+  font-weight: 700;
+  color: #1e1b4b;
+  break-after: avoid;
+}
+
+.section-body p { margin: 0 0 5px 0; }
+.section-body p:last-child { margin-bottom: 0; }
+.section-body ul, .section-body ol { margin: 3px 0 5px 0; padding-left: 18px; }
+.section-body li { margin-bottom: 2.5px; }
+
+.section-body blockquote {
+  margin: 4px 0;
+  padding: 5px 9px;
+  background: #fef9e7;
+  border-left: 3px solid #d97706;
+  color: #78350f;
+}
+
+.section-body pre {
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  border-radius: 4px;
+  padding: 7px 9px;
+  font-family: "Consolas", "Courier New", monospace;
+  font-size: 7.9pt;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-width: 100%;
+  break-inside: avoid;
+}
+
+.section-body code {
+  font-family: "Consolas", "Courier New", monospace;
+  font-size: 8.2pt;
+  background: #eef2ff;
+  padding: 1px 3px;
+  border-radius: 2px;
+}
+
+.section-body pre code {
+  background: transparent;
+  padding: 0;
+}
+
+.section-body table {
+  width: 100%;
+  max-width: 100%;
+  border-collapse: collapse;
+  font-size: 8pt;
+  table-layout: fixed;
+  word-wrap: break-word;
+  break-inside: avoid;
+}
+
+.section-body th, .section-body td {
+  border: 1px solid #cbd5e1;
+  padding: 4px 6px;
+  text-align: left;
+}
+
+.section-body img {
+  max-width: 100%;
+  height: auto;
+}
+
+.revision-box {
+  margin-top: 12px;
+  padding: 8px 10px;
+  border: 1px dashed #94a3b8;
+  font-size: 8pt;
+  break-inside: avoid;
+}
+
+.doc-footer {
+  margin-top: 14px;
+  padding-top: 6px;
+  border-top: 1px solid #ddd6fe;
+  display: flex;
+  justify-content: space-between;
+  font-size: 7.4pt;
+  color: #6b7280;
+}

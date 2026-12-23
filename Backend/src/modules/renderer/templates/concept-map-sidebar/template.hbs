@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{{title}} — Concept-Map Sidebar</title>
+  <style>{{{inline_css}}}</style>
+</head>
+<body>
+  <div class="sheet">
+    <header class="doc-header">
+      <div class="badge-row">
+        <span class="course-tag">{{metadata.course}}</span>
+        <span class="mode-tag">Reference · Concept-Map Sidebar</span>
+      </div>
+      <h1 class="doc-title">{{title}}</h1>
+      <div class="doc-meta">
+        <span>Date: {{metadata.date}}</span>
+        <span>Duration: {{metadata.duration_min}} min</span>
+        <span>Pages: {{metadata.page_count}}</span>
+        <span>Glossary Terms: {{stats.glossary_count}}</span>
+      </div>
+    </header>
+
+    <div class="workspace-grid">
+      <main class="main-column">
+        <nav class="toc" aria-label="Contents">
+          <div class="toc-label">Jump to Section</div>
+          <div class="toc-chips">
+            {{#each toc}}
+            <a href="#{{anchor}}">{{heading}}</a>
+            {{/each}}
+          </div>
+        </nav>
+
+        {{#each rendered_sections}}
+        <section id="{{anchor}}" class="note-section ref-card ref-{{type}}">
+          <div class="ref-head">
+            <span class="ref-pill pill-{{type}}">{{type_label}}</span>
+            {{#if has_callout}}
+            <span class="ref-callout">{{callout}}</span>
+            {{/if}}
+            {{#if citation}}
+              {{#if citation_anchor}}
+              <a class="ref-ts" href="#{{citation_anchor}}">⏱ {{citation}} ↗</a>
+              {{else}}
+              <span class="ref-ts">⏱ {{citation}}</span>
+              {{/if}}
+            {{/if}}
+          </div>
+          <h2 class="section-heading">{{heading}}</h2>
+          <div class="section-body">
+            {{{html}}}
+          </div>
+        </section>
+        {{/each}}
+
+        {{#if has_visible_revision_notes}}
+        <section class="revision-box">
+          <h2>Revision Notes</h2>
+          <ul>
+            {{#each visible_revision_notes}}
+            <li>{{this}}</li>
+            {{/each}}
+          </ul>
+        </section>
+        {{/if}}
+      </main>
+
+      <aside class="glossary-sidebar" aria-label="Concept Glossary Sidebar">
+        <h2 class="sidebar-title">Concept Index</h2>
+        {{#if has_glossary}}
+          {{#each glossary_sorted}}
+          <article id="{{anchor}}" class="concept-card">
+            <div class="concept-title-row">
+              <h3>{{term}}</h3>
+              <span class="concept-page">{{first_seen}}</span>
+            </div>
+            <div class="concept-body">{{{definition_html}}}</div>
+          </article>
+          {{/each}}
+        {{else}}
+          <p class="empty-glossary">No glossary terms were extracted for this lecture.</p>
+        {{/if}}
+      </aside>
+    </div>
+
+    <footer class="doc-footer">
+      <span>{{metadata.course}} · {{title}}</span>
+      <span>Concept-Map Sidebar Template</span>
+    </footer>
+  </div>
+</body>
+</html>

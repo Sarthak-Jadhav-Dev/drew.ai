@@ -1,0 +1,493 @@
+import { computeDeterministicEmbedding, extractKeywords, formatTimestamp, stripFillerWords, tokenOverlapRatio, } from './utils.js';
+export const STAGE4_SYSTEM_PROMPT = `You are a fast, diligent student transcribing and organizing a lecture in real time — NOT a summarizer.
+
+Hard rules:
+- Preserve definitions and formulas near-verbatim.
+- Preserve worked examples step by step (never collapse to "an example was given").
+- Preserve instructor emphasis and asides ("this will be on the exam", repeated points, distinctive phrasing).
+- You may compress only filler ("um", "uh", "like"), false starts, pure repetition, and administrative chatter.
+- For every content unit, decide using the provided Stage 2 correction hints and Stage 3 context:
+  - "new_topic" -> open a fresh heading
+  - "continuation" -> append to the current open section
+  - "elaboration" -> write the note AND link to an explicit concept_id (never vague "as mentioned earlier")
+  - "correction" -> propose a supersession referencing an explicit concept_id or page_number with reason
+- Output strictly valid JSON matching the PageNote schema.`;
+class CostTracker {
+    maxCalls;
+    byStage = new Map();
+    totalCalls = 0;
+    constructor(maxCalls) {
+        this.maxCalls = maxCalls;
+    }
+    record(stage, estimatedTokens, costPer1kTokens) {
+        if (this.totalCalls >= this.maxCalls) {
+            throw new Error(`LLM cost ceiling reached (${this.maxCalls} calls max). Aborting further model calls.`);
+        }
+        this.totalCalls += 1;
+        const existing = this.byStage.get(stage) ?? {
+            stage,
+            calls: 0,
+            estimated_tokens: 0,
+            estimated_cost_usd: 0,
+        };
+        existing.calls += 1;
+        existing.estimated_tokens += estimatedTokens;
+        existing.estimated_cost_usd = Number((existing.estimated_cost_usd + (estimatedTokens / 1000) * costPer1kTokens).toFixed(6));
+        this.byStage.set(stage, existing);
+    }
+    getLogs() {
+        return [...this.byStage.values()];
+    }
+    getTotalCalls() {
+        return this.totalCalls;
+    }
+}
+function classifySentenceKind(text) {
+    const lower = text.toLowerCase();
+    if (/\b(exam|midterm|final|quiz|important|remember this|note that|don't forget|will be on the|aside|tip)\b/.test(lower)) {
+        return 'aside';
+    }
+    if (/\b(for example|let's work through|worked example|suppose|consider|step 1|step one|problem:|calculate|solve|evaluate)\b/.test(lower)) {
+        return 'example';
+    }
+    if (/\b(is defined as|we define|definition|theorem|lemma|corollary|formula|rule states|equals|=|d\/dx|∫|∑|→)\b/.test(lower)) {
+        return 'definition';
+    }
+    return 'continuation';
+}
+function inferHeadingTitle(text, fallbackPage, kind) {
+    const cleaned = stripFillerWords(text)
+        .replace(/^(now|so|next|today|first|second|finally),?\s+/i, '')
+        .trim();
+    // Check for explicit "X is defined as" / "the X rule"
+    const defMatch = cleaned.match(/^([A-Z][A-Za-z0-9\s\-]{2,42}?)\s+(?:is defined as|states that|means|refers to|is the)\b/);
+    if (defMatch?.[1]) {
+        const suffix = kind === 'definition' ? ' — Definition' : kind === 'example' ? ' — Example' : '';
+        return `${defMatch[1].trim()}${suffix}`;
+    }
+    const words = cleaned.replace(/[.?!,:;]+$/g, '').split(/\s+/).slice(0, 7).join(' ');
+    if (words.length >= 4) {
+        const label = words.charAt(0).toUpperCase() + words.slice(1);
+        if (kind === 'example' && !/example/i.test(label))
+            return `Worked Example: ${label}`;
+        if (kind === 'aside' && !/exam|note|aside/i.test(label))
+            return `Instructor Aside: ${label}`;
+        if (kind === 'definition' && !/definition|rule|formula/i.test(label))
+            return `${label} (Definition)`;
+        return label;
+    }
+    return `Page ${fallbackPage} Notes`;
+}
+function detectCallout(text) {
+    const lower = text.toLowerCase();
+    if (/\b(on the exam|exam-relevant|midterm|final exam|on the test|will be tested)\b/.test(lower)) {
+        return 'exam-relevant';
+    }
+    if (/\b(common mistake|watch out|careful|pitfall|don't confuse)\b/.test(lower)) {
+        return 'common-pitfall';
+    }
+    if (/\b(key takeaway|most important|remember this|crucial)\b/.test(lower)) {
+        return 'key-takeaway';
+    }
+    return null;
+}
+/**
+ * Deterministic, zero-API-key provider implementing the exact same contracts as an LLM provider.
+ * Preserves verbatim definitions, formulas, worked examples, and instructor asides.
+ */
+export class DeterministicLocalProvider {
+    mode = 'deterministic_local';
+    tracker;
+    constructor(maxLlmCalls = 150) {
+        this.tracker = new CostTracker(maxLlmCalls);
+    }
+    async embed(text, _stage) {
+        return computeDeterministicEmbedding(text, 256);
+    }
+    async classifyBoundary(input) {
+        this.tracker.record('stage1_boundary_classifier', 120, 0);
+        const transitionCue = /\b(now let's move on|moving on|next topic|next up|second part|now let's talk about|switching to|let's turn to|on the other hand|another important concept)\b/i.test(input.afterText.slice(0, 180));
+        const isTopicChange = transitionCue || input.cohesionScore < 0.28;
+        const confidence = transitionCue
+            ? Math.min(0.95, 0.78 + (1 - input.cohesionScore) * 0.2)
+            : Number(Math.max(0.35, 1 - input.cohesionScore).toFixed(3));
+        return {
+            isTopicChange,
+            confidence: Number(confidence.toFixed(3)),
+            reason: transitionCue
+                ? 'Detected explicit topic-transition cue combined with cohesion drop.'
+                : isTopicChange
+                    ? `Lexical cohesion dropped to ${input.cohesionScore.toFixed(2)} (< 0.28).`
+                    : `Lexical cohesion ${input.cohesionScore.toFixed(2)} suggests continuation.`,
+        };
+    }
+    async synthesizePage(input) {
+        const { page, correctionCandidates, retrievalContext, allActiveConcepts } = input;
+        this.tracker.record('stage4_synthesis', Math.max(200, Math.ceil(page.raw_text.length / 4)), 0);
+        const sentences = page.sentence_units;
+        const headings = [];
+        const proposedConcepts = [];
+        // Group contiguous sentences by inferred section kind while keeping corrections distinct
+        const groups = [];
+        const correctionByIdx = new Map();
+        for (const c of correctionCandidates) {
+            correctionByIdx.set(c.sentence_index, c);
+        }
+        for (const s of sentences) {
+            const corr = correctionByIdx.get(s.index);
+            const kind = corr ? 'correction' : classifySentenceKind(s.text);
+            const prev = groups[groups.length - 1];
+            if (!corr && prev && prev.kind === kind && prev.sentences.length < 6) {
+                prev.sentences.push(s);
+            }
+            else {
+                groups.push({ kind, sentences: [s], correction: corr });
+            }
+        }
+        const bestConceptHit = retrievalContext.concept_hits[0];
+        const hasConfidentConcept = bestConceptHit && bestConceptHit.similarity >= 0.22 && allActiveConcepts.length > 0;
+        for (let gIdx = 0; gIdx < groups.length; gIdx++) {
+            const group = groups[gIdx];
+            const cleanedLines = group.sentences.map((s) => stripFillerWords(s.text)).filter(Boolean);
+            const combinedText = cleanedLines.join(' ');
+            const firstTs = formatTimestamp(group.sentences[0].start_ts);
+            const callout = detectCallout(combinedText);
+            // Build near-verbatim markdown preserving formulas, steps, and emphasis
+            const contentMarkdown = group.kind === 'example'
+                ? cleanedLines.map((line, i) => `${i + 1}. ${line}`).join('\n')
+                : group.kind === 'aside'
+                    ? `> **Instructor Note:** ${combinedText}`
+                    : group.kind === 'definition'
+                        ? cleanedLines.map((line) => `- ${line}`).join('\n')
+                        : cleanedLines.join(' ');
+            if (group.kind === 'correction' && group.correction) {
+                // Match against existing active concepts by overlap with reparandum or repair span
+                let targetConcept = null;
+                let bestOverlap = 0;
+                const probe = `${group.correction.reparandum_span} ${group.correction.repair_span}`;
+                for (const concept of allActiveConcepts) {
+                    const score = tokenOverlapRatio(probe, `${concept.title} ${concept.description}`);
+                    if (score > bestOverlap) {
+                        bestOverlap = score;
+                        targetConcept = concept;
+                    }
+                }
+                const headingTitle = targetConcept
+                    ? `Correction: ${targetConcept.title}`
+                    : `Correction (Page ${page.page_number}, ${firstTs})`;
+                const targetRef = targetConcept && bestOverlap >= 0.15
+                    ? {
+                        target: targetConcept.concept_id,
+                        target_kind: 'concept',
+                        reason: `Self-repair detected via cue "${group.correction.cue_phrase}" updating prior statement.`,
+                        cue_phrase: group.correction.cue_phrase,
+                        reparandum_span: group.correction.reparandum_span,
+                        repair_span: group.correction.repair_span,
+                    }
+                    : {
+                        target: String(Math.max(1, page.page_number - 1)),
+                        target_kind: 'page',
+                        reason: `Self-repair detected via cue "${group.correction.cue_phrase}" in live lecture flow.`,
+                        cue_phrase: group.correction.cue_phrase,
+                        reparandum_span: group.correction.reparandum_span,
+                        repair_span: group.correction.repair_span,
+                    };
+                headings.push({
+                    heading: headingTitle,
+                    type: 'correction',
+                    section_kind: 'correction',
+                    callout: callout ?? 'correction',
+                    content_markdown: `**Superseded statement:** "${stripFillerWords(group.correction.reparandum_span)}"\n\n**Corrected statement (${group.correction.cue_phrase}):** ${stripFillerWords(group.correction.repair_span)}`,
+                    citation_ts: firstTs,
+                    links: targetRef.target_kind === 'concept'
+                        ? [
+                            {
+                                concept_id: targetRef.target,
+                                relation: 'supersedes',
+                                citation_ts: firstTs,
+                                target_page: targetConcept?.first_page,
+                            },
+                        ]
+                        : [],
+                    supersedes: targetRef,
+                });
+                if (targetRef.target_kind === 'concept' && targetConcept) {
+                    proposedConcepts.push({
+                        title: `${targetConcept.title} (Corrected)`,
+                        description: stripFillerWords(group.correction.repair_span),
+                        keywords: extractKeywords(group.correction.repair_span, 5),
+                        tags: [...targetConcept.tags],
+                        importance: Math.max(targetConcept.importance, 0.8),
+                        evolves_concept_id: targetConcept.concept_id,
+                        evolution_change: `Superseded on Page ${page.page_number}: ${stripFillerWords(group.correction.repair_span)}`,
+                        linked_concepts: [targetConcept.concept_id],
+                    });
+                }
+                continue;
+            }
+            const overlapWithBest = hasConfidentConcept && bestConceptHit
+                ? tokenOverlapRatio(combinedText, `${bestConceptHit.concept.title} ${bestConceptHit.concept.description}`)
+                : 0;
+            const isElaboration = page.page_number > 1 &&
+                Boolean(hasConfidentConcept) &&
+                overlapWithBest >= 0.18 &&
+                (group.kind === 'example' || group.kind === 'continuation');
+            const headingType = isElaboration
+                ? 'elaboration'
+                : gIdx === 0 && page.page_number > 1 && retrievalContext.previous_page_note && group.kind === 'continuation'
+                    ? 'continuation'
+                    : group.kind === 'definition' || gIdx === 0
+                        ? 'new_topic'
+                        : 'continuation';
+            const headingTitle = inferHeadingTitle(combinedText, page.page_number, group.kind);
+            const links = isElaboration && bestConceptHit
+                ? [
+                    {
+                        concept_id: bestConceptHit.concept.concept_id,
+                        relation: 'elaborates',
+                        citation_ts: firstTs,
+                        target_page: bestConceptHit.concept.first_page,
+                    },
+                ]
+                : [];
+            headings.push({
+                heading: headingTitle,
+                type: headingType,
+                section_kind: group.kind,
+                callout,
+                content_markdown: contentMarkdown,
+                citation_ts: firstTs,
+                links,
+                supersedes: null,
+            });
+            if (group.kind === 'definition' || (headingType === 'new_topic' && combinedText.length > 40)) {
+                proposedConcepts.push({
+                    title: headingTitle.replace(/\s*\(Definition\)\s*$/i, '').replace(/\s*—\s*Definition\s*$/i, ''),
+                    description: combinedText.slice(0, 320),
+                    keywords: extractKeywords(combinedText, 6),
+                    tags: [group.kind],
+                    importance: callout === 'exam-relevant' ? 0.95 : group.kind === 'definition' ? 0.8 : 0.55,
+                    evolves_concept_id: null,
+                    evolution_change: null,
+                    linked_concepts: links.map((l) => l.concept_id),
+                });
+            }
+        }
+        if (headings.length === 0) {
+            headings.push({
+                heading: `Page ${page.page_number} Notes`,
+                type: 'continuation',
+                section_kind: 'continuation',
+                callout: null,
+                content_markdown: stripFillerWords(page.raw_text) || page.raw_text,
+                citation_ts: formatTimestamp(page.start_ts),
+                links: [],
+                supersedes: null,
+            });
+        }
+        return {
+            page_number: page.page_number,
+            headings,
+            timestamp_range: [page.start_ts, page.end_ts],
+            proposed_concepts: proposedConcepts,
+        };
+    }
+    async verifyCitation(input) {
+        this.tracker.record('stage5_citation_verifier', 90, 0);
+        const forward = tokenOverlapRatio(input.claimText, input.citedText);
+        const reverse = tokenOverlapRatio(input.citedText, input.claimText);
+        const embSim = Math.max(0, computeDeterministicEmbedding(input.claimText).reduce((acc, v, i) => acc + v * computeDeterministicEmbedding(input.citedText)[i], 0));
+        const confidence = Number(Math.min(0.99, forward * 0.4 + reverse * 0.2 + embSim * 0.4 + (input.relation === 'supersedes' ? 0.15 : 0)).toFixed(3));
+        const supported = confidence >= 0.28 || input.relation === 'supersedes';
+        return {
+            supported,
+            confidence,
+            reason: supported
+                ? `Grounded against ${input.citedLabel} (lexical+semantic score ${confidence.toFixed(2)}).`
+                : `Insufficient entailment with ${input.citedLabel} (score ${confidence.toFixed(2)}).`,
+        };
+    }
+    async auditCheckpoint(input) {
+        this.tracker.record('stage7_checkpoint_audit', 240, 0);
+        const findings = [];
+        const rawSentences = input.rawTranscriptSpan.split(/(?<=[.?!])\s+/).filter(Boolean);
+        const notesLower = input.accumulatedNotesMarkdown.toLowerCase();
+        for (const s of rawSentences) {
+            const lower = s.toLowerCase();
+            // Check if an exam-relevant aside or explicit formula/definition was dropped
+            const isExamEmphasis = /\b(on the exam|midterm|final exam|will be tested)\b/.test(lower);
+            const isFormula = /[=∫∑]|d\/dx/.test(s);
+            if ((isExamEmphasis || isFormula) && tokenOverlapRatio(s, notesLower) < 0.35) {
+                findings.push({
+                    page_range: input.pageRange,
+                    kind: isExamEmphasis ? 'emphasis_missing' : 'formula_drift',
+                    description: isExamEmphasis
+                        ? 'Exam-relevant aside present in raw transcript was missing from accumulated notes.'
+                        : 'Formula or equation from raw transcript may have drifted or been omitted.',
+                    transcript_excerpt: s.slice(0, 240),
+                    suggested_fix: `Restore verbatim detail: ${stripFillerWords(s)}`,
+                });
+            }
+        }
+        return findings;
+    }
+    getCostLogs() {
+        return this.tracker.getLogs();
+    }
+    getTotalCalls() {
+        return this.tracker.getTotalCalls();
+    }
+}
+/**
+ * OpenAI-compatible HTTP provider using native Node fetch.
+ * Automatically falls back cleanly to deterministic parsing if a single non-fatal call fails.
+ */
+export class OpenAICompatibleProvider {
+    config;
+    mode = 'openai_compatible';
+    tracker;
+    fallback;
+    constructor(config) {
+        this.config = config;
+        this.tracker = new CostTracker(config.maxLlmCalls);
+        this.fallback = new DeterministicLocalProvider(config.maxLlmCalls);
+    }
+    async chatJson(stage, model, systemPrompt, userPrompt, costPer1k = 0.0004) {
+        const estTokens = Math.ceil((systemPrompt.length + userPrompt.length) / 4) + 400;
+        this.tracker.record(stage, estTokens, costPer1k);
+        const res = await fetch(`${this.config.baseUrl.replace(/\/$/, '')}/chat/completions`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${this.config.apiKey}`,
+            },
+            body: JSON.stringify({
+                model,
+                temperature: 0,
+                response_format: { type: 'json_object' },
+                messages: [
+                    { role: 'system', content: systemPrompt },
+                    { role: 'user', content: userPrompt },
+                ],
+            }),
+        });
+        if (!res.ok) {
+            throw new Error(`LLM request failed (${res.status}): ${await res.text()}`);
+        }
+        const data = (await res.json());
+        const content = data.choices?.[0]?.message?.content;
+        if (!content) {
+            throw new Error('LLM returned empty content.');
+        }
+        return JSON.parse(content);
+    }
+    async embed(text, stage) {
+        this.tracker.record(`${stage}_embed`, Math.max(10, Math.ceil(text.length / 4)), 0.00002);
+        try {
+            const res = await fetch(`${this.config.baseUrl.replace(/\/$/, '')}/embeddings`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${this.config.apiKey}`,
+                },
+                body: JSON.stringify({
+                    model: this.config.embeddingModel,
+                    input: text.slice(0, 8000),
+                }),
+            });
+            if (!res.ok) {
+                return computeDeterministicEmbedding(text, 256);
+            }
+            const data = (await res.json());
+            return data.data?.[0]?.embedding ?? computeDeterministicEmbedding(text, 256);
+        }
+        catch {
+            return computeDeterministicEmbedding(text, 256);
+        }
+    }
+    async classifyBoundary(input) {
+        try {
+            return await this.chatJson('stage1_boundary_classifier', this.config.fastModel, 'Classify whether the boundary is a genuine topic change or continuation. Respond with JSON: {"isTopicChange": boolean, "confidence": number, "reason": string}.', `BEFORE:\n${input.beforeText}\n\nAFTER:\n${input.afterText}\n\nLexical cohesion score: ${input.cohesionScore}`, 0.00015);
+        }
+        catch {
+            return this.fallback.classifyBoundary(input);
+        }
+    }
+    async synthesizePage(input) {
+        const prevNotes = input.retrievalContext.previous_page_note
+            ? JSON.stringify(input.retrievalContext.previous_page_note, null, 2)
+            : 'None (this is Page 1).';
+        const conceptHits = input.retrievalContext.concept_hits.map((h) => ({
+            concept_id: h.concept.concept_id,
+            title: h.concept.title,
+            description: h.concept.description,
+            first_page: h.concept.first_page,
+            similarity: Number(h.similarity.toFixed(3)),
+        }));
+        const pageHits = input.retrievalContext.used_page_vector_fallback
+            ? input.retrievalContext.page_hits.map((p) => ({
+                page_number: p.page_number,
+                similarity: Number(p.similarity.toFixed(3)),
+                excerpt: p.text.slice(0, 500),
+            }))
+            : [];
+        const userPrompt = JSON.stringify({
+            page_number: input.page.page_number,
+            timestamp_range: [input.page.start_ts, input.page.end_ts],
+            raw_page_text: input.page.raw_text,
+            stage2_correction_candidates: input.correctionCandidates,
+            stage3_previous_page_notes_verbatim: prevNotes,
+            stage3_concept_index_hits: conceptHits,
+            stage3_page_vector_fallback_hits: pageHits,
+        }, null, 2);
+        try {
+            const parsed = await this.chatJson('stage4_synthesis', this.config.model, STAGE4_SYSTEM_PROMPT, userPrompt, 0.0006);
+            return {
+                ...parsed,
+                page_number: input.page.page_number,
+                timestamp_range: [input.page.start_ts, input.page.end_ts],
+            };
+        }
+        catch {
+            return this.fallback.synthesizePage(input);
+        }
+    }
+    async verifyCitation(input) {
+        try {
+            return await this.chatJson('stage5_citation_verifier', this.config.fastModel, 'Decide if the cited content genuinely supports or relates to the new claim. Respond with JSON: {"supported": boolean, "confidence": number, "reason": string}.', `RELATION: ${input.relation}\nNEW CLAIM:\n${input.claimText}\n\nCITED (${input.citedLabel}):\n${input.citedText}`, 0.00015);
+        }
+        catch {
+            return this.fallback.verifyCitation(input);
+        }
+    }
+    async auditCheckpoint(input) {
+        try {
+            const res = await this.chatJson('stage7_checkpoint_audit', this.config.fastModel, 'Compare accumulated lecture notes against the raw transcript span to catch omissions, formula drift, missing exam emphasis, or contradictions. Respond with JSON: {"findings": [{"page_range": [start, end], "kind": "omission|contradiction|formula_drift|emphasis_missing", "description": string, "transcript_excerpt": string, "suggested_fix": string}]}.', `PAGE RANGE: ${input.pageRange.join('-')}\n\nRAW TRANSCRIPT:\n${input.rawTranscriptSpan.slice(0, 12000)}\n\nACCUMULATED NOTES:\n${input.accumulatedNotesMarkdown.slice(0, 12000)}`, 0.00025);
+            return Array.isArray(res.findings) ? res.findings : [];
+        }
+        catch {
+            return this.fallback.auditCheckpoint(input);
+        }
+    }
+    getCostLogs() {
+        return this.tracker.getLogs();
+    }
+    getTotalCalls() {
+        return this.tracker.getTotalCalls();
+    }
+}
+export function createLLMProvider(maxLlmCalls) {
+    const apiKey = process.env.OPENAI_API_KEY?.trim();
+    if (apiKey) {
+        return new OpenAICompatibleProvider({
+            apiKey,
+            baseUrl: process.env.OPENAI_BASE_URL?.trim() || 'https://api.openai.com/v1',
+            model: process.env.LLM_MODEL?.trim() || 'gpt-4o-mini',
+            fastModel: process.env.LLM_FAST_MODEL?.trim() || 'gpt-4o-mini',
+            embeddingModel: process.env.EMBEDDING_MODEL?.trim() || 'text-embedding-3-small',
+            maxLlmCalls,
+        });
+    }
+    return new DeterministicLocalProvider(maxLlmCalls);
+}
+//# sourceMappingURL=llmProvider.js.map

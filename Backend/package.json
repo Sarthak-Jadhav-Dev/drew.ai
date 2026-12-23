@@ -1,0 +1,34 @@
+{
+  "name": "drew-backend",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Drew MERN Backend: Incremental Context-Aware Lecture Note-Taker (Module 1) + Deterministic PDF Renderer (Module 2)",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "build": "tsc -p tsconfig.json && node scripts/copy-assets.mjs",
+    "start": "node dist/server.js",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "handlebars": "^4.7.8",
+    "marked": "^15.0.7",
+    "mongoose": "^8.10.1",
+    "puppeteer-core": "^24.2.1",
+    "sanitize-html": "^2.14.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.17",
+    "@types/express": "^5.0.0",
+    "@types/node": "^22.13.4",
+    "@types/sanitize-html": "^2.13.0",
+    "tsx": "^4.19.3",
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.6"
+  }
+}

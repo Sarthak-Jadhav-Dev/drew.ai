@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{{title}} — Outline Notes</title>
+  <style>{{{inline_css}}}</style>
+</head>
+<body>
+  <div class="sheet">
+    <header class="doc-header">
+      <div class="eyebrow">{{metadata.course}} · OUTLINE &amp; WORKED EXAMPLES</div>
+      <h1 class="doc-title">{{title}}</h1>
+      <div class="meta-strip">
+        <span><strong>Date:</strong> {{metadata.date}}</span>
+        <span><strong>Length:</strong> {{metadata.duration_min}} min</span>
+        <span><strong>Source Pages:</strong> {{metadata.page_count}}</span>
+        <span><strong>Sections:</strong> {{stats.section_count}}</span>
+      </div>
+    </header>
+
+    <nav class="toc" aria-label="Lecture Outline">
+      <div class="toc-heading">Outline Index</div>
+      <ol>
+        {{#each toc}}
+        <li>
+          <span class="toc-num">{{@index}}</span>
+          <a href="#{{anchor}}">{{heading}}</a>
+          {{#if citation}}<span class="toc-ts">[{{citation}}]</span>{{/if}}
+        </li>
+        {{/each}}
+      </ol>
+    </nav>
+
+    <main class="outline-stream">
+      {{#each rendered_sections}}
+      <section id="{{anchor}}" class="note-section outline-item kind-{{type}}">
+        <div class="item-header">
+          <div class="item-index">{{index}}</div>
+          <div class="item-title-wrap">
+            <h2 class="section-heading">{{heading}}</h2>
+            <div class="item-tags">
+              <span class="tag tag-{{type}}">{{type_label}}</span>
+              {{#if citation}}
+                {{#if citation_anchor}}
+                <a class="ts-link" href="#{{citation_anchor}}">{{citation}} ↗</a>
+                {{else}}
+                <span class="ts-plain">{{citation}}</span>
+                {{/if}}
+              {{/if}}
+              {{#if has_callout}}
+              <span class="tag tag-callout">{{callout}}</span>
+              {{/if}}
+            </div>
+          </div>
+        </div>
+        <div class="section-body">
+          {{{html}}}
+        </div>
+      </section>
+      {{/each}}
+    </main>
+
+    {{#if has_glossary}}
+    <section class="glossary-section" aria-label="Definitions Reference">
+      <h2>Quick Reference Glossary</h2>
+      <dl class="glossary-list">
+        {{#each glossary_sorted}}
+        <div id="{{anchor}}" class="glossary-row">
+          <dt>{{term}} <span class="seen-tag">({{first_seen}})</span></dt>
+          <dd>{{{definition_html}}}</dd>
+        </div>
+        {{/each}}
+      </dl>
+    </section>
+    {{/if}}
+
+    {{#if has_visible_revision_notes}}
+    <section class="revision-section">
+      <h2>Revision Notes</h2>
+      <ul>
+        {{#each visible_revision_notes}}
+        <li>{{this}}</li>
+        {{/each}}
+      </ul>
+    </section>
+    {{/if}}
+
+    <footer class="doc-footer">
+      <span>{{title}}</span>
+      <span>Outline / Worked-Example Template</span>
+    </footer>
+  </div>
+</body>
+</html>

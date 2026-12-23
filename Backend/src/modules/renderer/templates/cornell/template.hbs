@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{{title}} — Cornell Notes</title>
+  <style>{{{inline_css}}}</style>
+</head>
+<body>
+  <div class="sheet">
+    <header class="doc-header">
+      <div class="header-top">
+        <span class="course-pill">{{metadata.course}}</span>
+        <span class="template-tag">Cornell Notes</span>
+      </div>
+      <h1 class="doc-title">{{title}}</h1>
+      <div class="doc-meta">
+        <span>Date: <strong>{{metadata.date}}</strong></span>
+        <span>Duration: <strong>{{metadata.duration_min}} min</strong></span>
+        <span>Pages: <strong>{{metadata.page_count}}</strong></span>
+        <span>Sections: <strong>{{stats.section_count}}</strong></span>
+      </div>
+    </header>
+
+    <nav class="toc" aria-label="Table of Contents">
+      <h2 class="toc-title">Contents</h2>
+      <ol class="toc-list">
+        {{#each toc}}
+        <li>
+          <a href="#{{anchor}}">{{heading}}</a>
+          <span class="toc-meta">{{#if citation}}{{citation}} · {{/if}}p. {{page_estimate}}</span>
+        </li>
+        {{/each}}
+      </ol>
+    </nav>
+
+    <main class="cornell-board">
+      <div class="cornell-col-headers" aria-hidden="true">
+        <div class="cue-col-label">Cues &amp; Timestamps</div>
+        <div class="notes-col-label">Lecture Notes</div>
+      </div>
+
+      {{#each rendered_sections}}
+      <section id="{{anchor}}" class="note-section cornell-row type-{{type}}">
+        <div class="cue-column">
+          <div class="type-chip chip-{{type}}">{{type_label}}</div>
+          {{#if citation}}
+            {{#if citation_anchor}}
+            <a class="citation-badge" href="#{{citation_anchor}}">⏱ {{citation}} ↗</a>
+            {{else}}
+            <span class="citation-badge">⏱ {{citation}}</span>
+            {{/if}}
+          {{/if}}
+          {{#if has_callout}}
+          <div class="callout-badge">★ {{callout}}</div>
+          {{/if}}
+        </div>
+
+        <div class="notes-column">
+          <h2 class="section-heading">{{heading}}</h2>
+          <div class="section-body">
+            {{{html}}}
+          </div>
+        </div>
+      </section>
+      {{/each}}
+    </main>
+
+    {{#if has_glossary}}
+    <section class="glossary-block" aria-label="Key Terms Glossary">
+      <h2 class="glossary-title">Key Terms &amp; Definitions</h2>
+      <div class="glossary-grid">
+        {{#each glossary_sorted}}
+        <article id="{{anchor}}" class="glossary-card">
+          <div class="glossary-card-head">
+            <h3>{{term}}</h3>
+            <span class="first-seen">{{first_seen}}</span>
+          </div>
+          <div class="glossary-def">{{{definition_html}}}</div>
+        </article>
+        {{/each}}
+      </div>
+    </section>
+    {{/if}}
+
+    {{#if has_visible_revision_notes}}
+    <section class="revision-appendix" aria-label="Revision History">
+      <h2>Revision Notes</h2>
+      <ul>
+        {{#each visible_revision_notes}}
+        <li>{{this}}</li>
+        {{/each}}
+      </ul>
+    </section>
+    {{/if}}
+
+    <footer class="doc-footer">
+      <span>{{metadata.course}} · {{title}}</span>
+      <span>Rendered with Cornell Template</span>
+    </footer>
+  </div>
+</body>
+</html>

@@ -1,0 +1,397 @@
+/* Self-contained isolated stylesheet for the Cornell template. */
+@page {
+  size: A4;
+  margin: 14mm 12mm 16mm 12mm;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background: #ffffff;
+  color: #1f2933;
+  font-family: "Georgia", "Cambria", "Times New Roman", serif;
+  font-size: 10pt;
+  line-height: 1.5;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+.sheet {
+  width: 100%;
+  max-width: 100%;
+}
+
+.doc-header {
+  border-bottom: 2.5px solid #1e3a5f;
+  padding-bottom: 12px;
+  margin-bottom: 14px;
+}
+
+.header-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 6px;
+  font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+}
+
+.course-pill {
+  background: #1e3a5f;
+  color: #ffffff;
+  font-size: 7.5pt;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 3px 9px;
+  border-radius: 3px;
+}
+
+.template-tag {
+  color: #52606d;
+  font-size: 8pt;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.doc-title {
+  margin: 4px 0 8px 0;
+  font-size: 20pt;
+  line-height: 1.2;
+  color: #102a43;
+  font-weight: 700;
+}
+
+.doc-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  font-size: 8.5pt;
+  color: #52606d;
+}
+
+.toc {
+  background: #f5f7fa;
+  border: 1px solid #d9e2ec;
+  border-left: 4px solid #1e3a5f;
+  border-radius: 4px;
+  padding: 10px 14px;
+  margin-bottom: 16px;
+  font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  break-inside: avoid;
+}
+
+.toc-title {
+  margin: 0 0 6px 0;
+  font-size: 8.5pt;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #334e68;
+}
+
+.toc-list {
+  margin: 0;
+  padding-left: 18px;
+  columns: 2;
+  column-gap: 20px;
+}
+
+.toc-list li {
+  font-size: 8.5pt;
+  margin-bottom: 3px;
+  break-inside: avoid;
+}
+
+.toc-list a {
+  color: #102a43;
+  text-decoration: none;
+  font-weight: 500;
+}
+
+.toc-meta {
+  color: #7b8794;
+  font-size: 7.5pt;
+  margin-left: 4px;
+}
+
+.cornell-board {
+  width: 100%;
+  border-top: 1px solid #bcccdc;
+}
+
+.cornell-col-headers {
+  display: grid;
+  grid-template-columns: 24% 76%;
+  background: #f0f4f8;
+  border-bottom: 1.5px solid #9fb3c8;
+  font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  font-size: 7.5pt;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #486581;
+}
+
+.cue-col-label {
+  padding: 6px 10px;
+  border-right: 1.5px solid #9fb3c8;
+}
+
+.notes-col-label {
+  padding: 6px 14px;
+}
+
+.cornell-row {
+  display: grid;
+  grid-template-columns: 24% 76%;
+  border-bottom: 1px solid #d9e2ec;
+  break-inside: avoid;
+}
+
+.cue-column {
+  padding: 12px 10px;
+  border-right: 1.5px solid #9fb3c8;
+  background: #fafbfc;
+  font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+}
+
+.notes-column {
+  padding: 12px 14px;
+  min-width: 0;
+}
+
+.section-heading {
+  margin: 0 0 6px 0;
+  font-size: 11.5pt;
+  color: #102a43;
+  font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  font-weight: 700;
+  line-height: 1.25;
+  break-after: avoid;
+}
+
+.type-chip {
+  font-size: 7pt;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 2px 7px;
+  border-radius: 3px;
+}
+
+.chip-definition { background: #e0f2fe; color: #075985; border: 1px solid #bae6fd; }
+.chip-example { background: #ecfdf5; color: #065f46; border: 1px solid #a7f3d0; }
+.chip-aside { background: #fef3c7; color: #92400e; border: 1px solid #fde68a; }
+.chip-correction { background: #fee2e2; color: #991b1b; border: 1px solid #fecaca; }
+.chip-continuation { background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; }
+
+.citation-badge {
+  font-size: 7.5pt;
+  color: #486581;
+  background: #eef2f6;
+  padding: 2px 6px;
+  border-radius: 3px;
+  text-decoration: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.callout-badge {
+  font-size: 7pt;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #92400e;
+  background: #fffbeb;
+  border: 1px solid #f59e0b;
+  padding: 2px 6px;
+  border-radius: 3px;
+}
+
+.type-definition .notes-column {
+  background: #f8fcff;
+  border-left: 3px solid #0284c7;
+}
+
+.type-example .notes-column {
+  background: #f7fefb;
+  border-left: 3px solid #059669;
+}
+
+.type-aside .notes-column {
+  background: #fffdf5;
+  border-left: 3px solid #d97706;
+}
+
+.type-correction .notes-column {
+  background: #fef7f7;
+  border-left: 3px solid #dc2626;
+}
+
+.section-body p {
+  margin: 0 0 6px 0;
+}
+
+.section-body p:last-child {
+  margin-bottom: 0;
+}
+
+.section-body ul,
+.section-body ol {
+  margin: 4px 0 6px 0;
+  padding-left: 20px;
+}
+
+.section-body li {
+  margin-bottom: 3px;
+}
+
+.section-body blockquote {
+  margin: 4px 0;
+  padding: 6px 10px;
+  background: #fef9e7;
+  border-left: 3px solid #d97706;
+  color: #5c4009;
+  font-style: italic;
+}
+
+.section-body pre {
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  border-radius: 4px;
+  padding: 8px 10px;
+  font-family: "Consolas", "Courier New", monospace;
+  font-size: 8.5pt;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-width: 100%;
+  break-inside: avoid;
+}
+
+.section-body code {
+  font-family: "Consolas", "Courier New", monospace;
+  font-size: 8.8pt;
+  background: #f1f5f9;
+  padding: 1px 4px;
+  border-radius: 2px;
+}
+
+.section-body pre code {
+  background: transparent;
+  padding: 0;
+}
+
+.section-body table {
+  width: 100%;
+  max-width: 100%;
+  border-collapse: collapse;
+  font-size: 8.8pt;
+  margin: 6px 0;
+  table-layout: fixed;
+  word-wrap: break-word;
+  break-inside: avoid;
+}
+
+.section-body th,
+.section-body td {
+  border: 1px solid #cbd5e1;
+  padding: 4px 7px;
+  text-align: left;
+}
+
+.section-body th {
+  background: #e2e8f0;
+  font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+}
+
+.section-body img {
+  max-width: 100%;
+  height: auto;
+  break-inside: avoid;
+}
+
+.glossary-block {
+  margin-top: 20px;
+  padding-top: 12px;
+  border-top: 2px solid #1e3a5f;
+}
+
+.glossary-title {
+  margin: 0 0 10px 0;
+  font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  font-size: 12pt;
+  color: #102a43;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  break-after: avoid;
+}
+
+.glossary-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+.glossary-card {
+  border: 1px solid #d9e2ec;
+  border-radius: 4px;
+  padding: 8px 10px;
+  background: #fafbfc;
+  break-inside: avoid;
+}
+
+.glossary-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 4px;
+  font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+}
+
+.glossary-card h3 {
+  margin: 0;
+  font-size: 9.2pt;
+  color: #102a43;
+}
+
+.first-seen {
+  font-size: 7.5pt;
+  color: #627d98;
+}
+
+.glossary-def {
+  font-size: 8.5pt;
+  color: #334e68;
+}
+
+.glossary-def p {
+  margin: 0;
+}
+
+.revision-appendix {
+  margin-top: 16px;
+  padding: 10px 12px;
+  border: 1px dashed #94a3b8;
+  background: #f8fafc;
+  font-size: 8.5pt;
+  break-inside: avoid;
+}
+
+.doc-footer {
+  margin-top: 18px;
+  padding-top: 6px;
+  border-top: 1px solid #d9e2ec;
+  display: flex;
+  justify-content: space-between;
+  font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  font-size: 7.5pt;
+  color: #7b8794;
+}
