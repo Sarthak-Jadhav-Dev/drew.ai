@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 120" width="1200" height="120" preserveAspectRatio="none" role="img" aria-label="Animated footer wave">
+  <defs>
+    <linearGradient id="waveGrad1" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.35"/>
+      <stop offset="50%" stop-color="#818cf8" stop-opacity="0.35"/>
+      <stop offset="100%" stop-color="#34d399" stop-opacity="0.35"/>
+    </linearGradient>
+    <linearGradient id="waveGrad2" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="50%" stop-color="#1e1b4b"/>
+      <stop offset="100%" stop-color="#0b1120"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#waveGrad1)">
+    <animate attributeName="d" dur="7s" repeatCount="indefinite" values="
+      M0,55 C200,10 400,100 600,55 C800,10 1000,100 1200,55 L1200,120 L0,120 Z;
+      M0,70 C240,105 420,10 640,65 C860,115 1020,20 1200,60 L1200,120 L0,120 Z;
+      M0,55 C200,10 400,100 600,55 C800,10 1000,100 1200,55 L1200,120 L0,120 Z
+    "/>
+  </path>
+  <path fill="url(#waveGrad2)">
+    <animate attributeName="d" dur="5.5s" repeatCount="indefinite" values="
+      M0,75 C220,40 440,110 660,72 C880,34 1060,100 1200,70 L1200,120 L0,120 Z;
+      M0,62 C260,108 460,38 680,82 C900,115 1080,42 1200,76 L1200,120 L0,120 Z;
+      M0,75 C220,40 440,110 660,72 C880,34 1060,100 1200,70 L1200,120 L0,120 Z
+    "/>
+  </path>
+  <text x="600" y="102" text-anchor="middle" font-family="Segoe UI, Inter, system-ui, sans-serif" font-size="13" font-weight="600" fill="#cbd5e1" letter-spacing="0.4">
+    Built with TypeScript · MERN Stack · Python · Headless Chromium
+  </text>
+</svg>

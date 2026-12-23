@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 310" width="1100" height="310" role="img" aria-label="Animated terminal showing drew.ai verification runs">
+  <rect width="1100" height="310" rx="14" fill="#0d1117" stroke="#30363d" stroke-width="1.5"/>
+  <!-- Window Bar -->
+  <rect width="1100" height="38" rx="14" fill="#161b22"/>
+  <rect y="24" width="1100" height="14" fill="#161b22"/>
+  <circle cx="24" cy="19" r="6" fill="#ff5f56"/>
+  <circle cx="44" cy="19" r="6" fill="#ffbd2e"/>
+  <circle cx="64" cy="19" r="6" fill="#27c93f"/>
+  <text x="550" y="23" text-anchor="middle" font-family="Consolas, Monaco, monospace" font-size="12" fill="#8b949e">drew.ai — end-to-end verification</text>
+
+  <!-- Terminal Lines with Staggered Fade-In Loop -->
+  <g font-family="Consolas, Monaco, 'Courier New', monospace" font-size="13.5">
+    <text x="28" y="72" fill="#58a6ff">$ <tspan fill="#e6edf3">python -m unittest discover -s Transcript-Pipeline/tests -v</tspan></text>
+    <text x="28" y="96" fill="#3fb950" opacity="0">
+      <animate attributeName="opacity" values="0;1;1;1;0" keyTimes="0;0.1;0.88;0.96;1" dur="9s" repeatCount="indefinite"/>
+      ✓ Ran 9 tests in 0.011s — OK (URL parsing, fallback, ffmpeg check, temp cleanup)
+    </text>
+
+    <text x="28" y="132" fill="#58a6ff" opacity="0">
+      <animate attributeName="opacity" values="0;0;1;1;0" keyTimes="0;0.18;0.24;0.96;1" dur="9s" repeatCount="indefinite"/>
+      $ <tspan fill="#e6edf3">cd Backend &amp;&amp; npm run build &amp;&amp; npm test</tspan>
+    </text>
+    <text x="28" y="156" fill="#a5b4fc" opacity="0">
+      <animate attributeName="opacity" values="0;0;1;1;0" keyTimes="0;0.28;0.34;0.96;1" dur="9s" repeatCount="indefinite"/>
+      [Module 1] Stages 0–7 ✓  Page Notes + Concept Index + Citation Grounding + Drift Report
+    </text>
+    <text x="28" y="180" fill="#34d399" opacity="0">
+      <animate attributeName="opacity" values="0;0;1;1;0" keyTimes="0;0.40;0.46;0.96;1" dur="9s" repeatCount="indefinite"/>
+      [Module 2] Stages A–E ✓  cornell_v1.pdf (cached hit!) · sidebar_v2.pdf · outline_v3.pdf
+    </text>
+    <text x="28" y="204" fill="#3fb950" opacity="0">
+      <animate attributeName="opacity" values="0;0;1;1;0" keyTimes="0;0.50;0.56;0.96;1" dur="9s" repeatCount="indefinite"/>
+      ✓ Test Files 1 passed (1) · Tests 7 passed (7) · Layout QA PASSED (3.33s)
+    </text>
+
+    <text x="28" y="240" fill="#58a6ff" opacity="0">
+      <animate attributeName="opacity" values="0;0;1;1;0" keyTimes="0;0.62;0.68;0.96;1" dur="9s" repeatCount="indefinite"/>
+      $ <tspan fill="#e6edf3">cd Frontend &amp;&amp; npm run build</tspan>
+    </text>
+    <text x="28" y="264" fill="#3fb950" opacity="0">
+      <animate attributeName="opacity" values="0;0;1;1;0" keyTimes="0;0.72;0.78;0.96;1" dur="9s" repeatCount="indefinite"/>
+      ✓ built in 2.18s — React + Vite + TypeScript production bundle ready
+    </text>
+
+    <!-- Blinking Cursor -->
+    <rect x="28" y="280" width="9" height="16" fill="#58a6ff">
+      <animate attributeName="opacity" values="1;0;1" dur="0.9s" repeatCount="indefinite"/>
+    </rect>
+  </g>
+</svg>
