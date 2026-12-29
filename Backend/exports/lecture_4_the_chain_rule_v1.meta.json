@@ -1,0 +1,20 @@
+{
+  "lecture_slug": "lecture_4_the_chain_rule",
+  "version": 1,
+  "file": "lecture_4_the_chain_rule_v1.pdf",
+  "file_path": "D:\\Projects_Extended\\Drew\\Backend\\exports\\lecture_4_the_chain_rule_v1.pdf",
+  "meta_file": "lecture_4_the_chain_rule_v1.meta.json",
+  "template_id": "cornell",
+  "heuristic_template_id": "cornell",
+  "source_render_doc_hash": "sha256:a77b38147bc5bf960c3496959853c8d87d8b13b2c92fe87976285405e01154a2",
+  "size_bytes": 169296,
+  "page_count_rendered": 2,
+  "exported_at": "2026-12-23T15:32:33.686Z",
+  "cached": false,
+  "qa_report": {
+    "passed": true,
+    "page_count_rendered": 2,
+    "issues": [],
+    "checked_at": "2026-12-23T15:32:33.333Z"
+  }
+}

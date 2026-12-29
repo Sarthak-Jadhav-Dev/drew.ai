@@ -155,13 +155,17 @@ export const DEFAULT_CORRECTION_CUES = [
 ];
 export const DEFAULT_NOTE_TAKER_CONFIG = {
     minPageSeconds: 90,
-    targetCeilingSeconds: 480, // 8 minutes
-    hardCeilingSeconds: 600, // 10 minutes
+    targetCeilingSeconds: 480, // 8 minutes (auto-scaled to 600s for >60 min lectures)
+    hardCeilingSeconds: 600, // 10 minutes (auto-scaled to 720s for >60 min lectures)
+    boundaryAutoSplitCohesion: 0.25,
+    boundaryAutoContinueCohesion: 0.55,
     conceptSimilarityThreshold: 0.72,
-    topKConcepts: 6,
-    topKPages: 3,
+    topKConcepts: 4,
+    topKPages: 2,
     citationConfidenceThreshold: 0.55,
-    checkpointEveryPages: 5,
+    citationAutoAcceptThreshold: 0.65,
+    citationAutoRejectThreshold: 0.12,
+    checkpointEveryPages: 6,
     maxLlmCalls: 150,
     maxVerificationRetries: 2,
     correctionCues: DEFAULT_CORRECTION_CUES,
