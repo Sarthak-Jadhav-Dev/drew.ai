@@ -71,7 +71,9 @@ export async function runStage1Segmentation(ingested, provider, config) {
                 .sort((a, b) => cohesionScores[a] - cohesionScores[b])
                 .slice(0, 3)
                 .sort((a, b) => a - b);
+            const transitionCueRe = /\b(now let's move on|moving on|next topic|next up|second part|now let's talk about|switching to|let's turn to|on the other hand|another important concept)\b/i;
             for (const idx of rankedCandidates) {
+                const score = cohesionScores[idx];
                 const beforeText = sentences
                     .slice(Math.max(startIdx, idx - 3), idx)
                     .map((s) => s.text)
@@ -80,15 +82,41 @@ export async function runStage1Segmentation(ingested, provider, config) {
                     .slice(idx, Math.min(sentences.length, idx + 3))
                     .map((s) => s.text)
                     .join(' ');
-                const verdict = await provider.classifyBoundary({
-                    beforeText,
-                    afterText,
-                    cohesionScore: cohesionScores[idx],
-                });
+                let verdict;
+                // Rule-first gating to avoid unnecessary Stage 1 LLM calls
+                if (score < config.boundaryAutoSplitCohesion) {
+                    verdict = {
+                        isTopicChange: true,
+                        confidence: Number(Math.min(0.95, 0.8 + (config.boundaryAutoSplitCohesion - score)).toFixed(3)),
+                        reason: `Auto-split: cohesion ${score.toFixed(2)} < ${config.boundaryAutoSplitCohesion} (skipped LLM).`,
+                    };
+                }
+                else if (transitionCueRe.test(afterText.slice(0, 180))) {
+                    verdict = {
+                        isTopicChange: true,
+                        confidence: 0.88,
+                        reason: 'Auto-split: explicit topic-transition cue detected (skipped LLM).',
+                    };
+                }
+                else if (score > config.boundaryAutoContinueCohesion) {
+                    verdict = {
+                        isTopicChange: false,
+                        confidence: Number(Math.min(0.95, score).toFixed(3)),
+                        reason: `Auto-continue: cohesion ${score.toFixed(2)} > ${config.boundaryAutoContinueCohesion} (skipped LLM).`,
+                    };
+                }
+                else {
+                    // Ambiguous zone [0.25, 0.55] -> consult boundary classifier LLM
+                    verdict = await provider.classifyBoundary({
+                        beforeText,
+                        afterText,
+                        cohesionScore: score,
+                    });
+                }
                 boundaryLogs.push({
                     candidate_sentence_index: idx,
                     timestamp_ts: sentences[idx].start_ts,
-                    cohesion_score: cohesionScores[idx],
+                    cohesion_score: score,
                     classifier_decision: verdict.isTopicChange ? 'topic_change' : 'continuation',
                     classifier_confidence: verdict.confidence,
                     accepted: verdict.isTopicChange,

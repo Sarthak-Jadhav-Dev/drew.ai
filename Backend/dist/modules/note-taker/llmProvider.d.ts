@@ -1,4 +1,17 @@
 import type { ConceptIndexEntry, CorrectionCandidate, DriftFinding, LecturePage, PageNote, RetrievalContext, StageCostLog } from './types.js';
+/**
+ * Thrown on transient upstream LLM failures (429, 5xx, timeouts) when `strictCheckpoint` is enabled,
+ * so the orchestrator can persist the per-page checkpoint and pause instead of silently degrading.
+ */
+export declare class RetryableLLMError extends Error {
+    readonly stage: string;
+    readonly statusCode?: number | undefined;
+    constructor(message: string, stage: string, statusCode?: number | undefined);
+}
+/**
+ * Build a compact summary of Page N-1 instead of dumping full indented JSON boilerplate.
+ */
+export declare function formatPreviousPageSummary(note: PageNote): string;
 export interface BoundaryClassificationInput {
     beforeText: string;
     afterText: string;
@@ -76,8 +89,15 @@ export declare class OpenRouterProvider implements LLMProvider {
         siteUrl: string;
         appName: string;
         maxLlmCalls: number;
+        enablePromptCaching?: boolean;
+        strictCheckpoint?: boolean;
+        maxRetries?: number;
+        retryBaseMs?: number;
     });
     private getHeaders;
+    private buildSystemMessage;
+    private isRetryableStatus;
+    private sleep;
     private chatJson;
     embed(text: string, stage: string): Promise<number[]>;
     classifyBoundary(input: BoundaryClassificationInput): Promise<BoundaryClassificationOutput>;
@@ -87,4 +107,6 @@ export declare class OpenRouterProvider implements LLMProvider {
     getCostLogs(): StageCostLog[];
     getTotalCalls(): number;
 }
-export declare function createLLMProvider(maxLlmCalls: number): LLMProvider;
+export declare function createLLMProvider(maxLlmCalls: number, opts?: {
+    strictCheckpoint?: boolean;
+}): LLMProvider;

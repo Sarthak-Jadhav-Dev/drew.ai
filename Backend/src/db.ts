@@ -1,11 +1,17 @@
 import mongoose from 'mongoose';
 import { LectureModel, type StoredLecture } from './models/lectureModel.js';
+import {
+  PipelineJobModel,
+  type PipelineJobRecord,
+  type PipelineJobSummary,
+} from './models/pipelineJobModel.js';
 import { UserModel, type StoredUser } from './models/userModel.js';
 import type { ExportRecord } from './modules/renderer/types.js';
 
 let usingMongo = false;
 const memoryLectures = new Map<string, StoredLecture>();
 const memoryUsers = new Map<string, StoredUser>();
+const memoryJobs = new Map<string, PipelineJobRecord>();
 
 export async function connectDatabase(): Promise<'mongodb' | 'in-memory'> {
   const uri = process.env.MONGODB_URI?.trim();
@@ -148,8 +154,78 @@ export async function appendLectureExport(
   return saveLecture(updated);
 }
 
+/* ======================================
+ * Pipeline Jobs (resumable checkpoints)
+ * ====================================== */
+
+export async function savePipelineJob(job: PipelineJobRecord): Promise<PipelineJobRecord> {
+  const updated: PipelineJobRecord = {
+    ...job,
+    updated_at: new Date().toISOString(),
+  };
+  if (usingMongo) {
+    await PipelineJobModel.findOneAndUpdate(
+      { job_id: updated.job_id, userId: updated.userId },
+      updated,
+      { upsert: true, new: true, lean: true }
+    );
+    return updated;
+  }
+  memoryJobs.set(updated.job_id, structuredClone(updated));
+  return updated;
+}
+
+export async function getPipelineJobById(
+  jobId: string,
+  userId?: string
+): Promise<PipelineJobRecord | null> {
+  if (usingMongo) {
+    const filter = userId ? { job_id: jobId, userId } : { job_id: jobId };
+    const doc = await PipelineJobModel.findOne(filter).lean();
+    return (doc as unknown as PipelineJobRecord) ?? null;
+  }
+  const found = memoryJobs.get(jobId) ?? null;
+  if (!found) return null;
+  if (userId && found.userId !== userId) return null;
+  return structuredClone(found);
+}
+
+export async function listPipelineJobs(userId: string): Promise<PipelineJobSummary[]> {
+  const docs: PipelineJobRecord[] = usingMongo
+    ? ((await PipelineJobModel.find({ userId }).sort({ updated_at: -1 }).lean()) as unknown as PipelineJobRecord[])
+    : [...memoryJobs.values()]
+        .filter((j) => j.userId === userId)
+        .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+
+  return docs.map((j) => ({
+    job_id: j.job_id,
+    video_id: j.video_id,
+    title: j.title,
+    course: j.course,
+    status: j.status,
+    total_pages: j.total_pages,
+    last_committed_page: j.last_committed_page,
+    transcript_source: j.transcript_source,
+    lecture_id: j.lecture_id,
+    last_error: j.last_error,
+    created_at: j.created_at,
+    updated_at: j.updated_at,
+  }));
+}
+
+export async function deletePipelineJob(jobId: string, userId: string): Promise<boolean> {
+  if (usingMongo) {
+    const res = await PipelineJobModel.deleteOne({ job_id: jobId, userId });
+    return (res.deletedCount ?? 0) > 0;
+  }
+  const found = memoryJobs.get(jobId);
+  if (!found || found.userId !== userId) return false;
+  return memoryJobs.delete(jobId);
+}
+
 /** Utility for tests to clear in-memory state between runs. */
 export function _clearInMemoryStoreForTests(): void {
   memoryLectures.clear();
   memoryUsers.clear();
+  memoryJobs.clear();
 }

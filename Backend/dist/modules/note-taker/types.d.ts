@@ -763,10 +763,14 @@ export interface NoteTakerConfig {
     minPageSeconds: number;
     targetCeilingSeconds: number;
     hardCeilingSeconds: number;
+    boundaryAutoSplitCohesion: number;
+    boundaryAutoContinueCohesion: number;
     conceptSimilarityThreshold: number;
     topKConcepts: number;
     topKPages: number;
     citationConfidenceThreshold: number;
+    citationAutoAcceptThreshold: number;
+    citationAutoRejectThreshold: number;
     checkpointEveryPages: number;
     maxLlmCalls: number;
     maxVerificationRetries: number;
@@ -778,6 +782,7 @@ export interface StageCostLog {
     stage: string;
     calls: number;
     estimated_tokens: number;
+    cached_tokens?: number;
     estimated_cost_usd: number;
 }
 export interface NoteTakerResult {

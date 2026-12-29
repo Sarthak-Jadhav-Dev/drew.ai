@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'motion/react';
-import { ArrowRight, Check, ChevronDown, FileJson, Link2, Loader2, Sparkles, X } from 'lucide-react';
+import { ArrowRight, Check, ChevronDown, FileJson, Link2, Sparkles, X } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../api';
@@ -8,18 +8,35 @@ import { Alert } from '../components/ui/alert';
 import { Button } from '../components/ui/button';
 import { Card } from '../components/ui/card';
 import { Field, Input, Textarea } from '../components/ui/input';
+import { Loader, type LoaderVariant } from '../components/ui/loader';
 import { cn, isYouTubeUrl, youTubeId } from '../lib/utils';
 import type { TemplateId, TemplateMetadata } from '../types';
 
 /**
- * The pipeline runs as a single request, so these steps are a paced indication
- * of what the server is doing rather than live progress events.
+ * Centered loader variants cycled automatically during processing.
  */
-const STEPS = [
-  { label: 'Fetching the transcript', hint: 'Captions first, audio transcription if needed' },
-  { label: 'Writing notes page by page', hint: 'Definitions, examples and asides' },
-  { label: 'Checking citations', hint: 'Every cross-reference against the transcript' },
-  { label: 'Preparing your PDF layout', hint: 'Choosing a template for this lecture' },
+const LOADER_CYCLE: LoaderVariant[] = [
+  'metaballs',
+  'bars',
+  'dots',
+  'dot-matrix',
+  'helix',
+  'newton',
+];
+
+/**
+ * Claude-style rotating micro-tasks shown smoothly beneath the centered loader.
+ */
+const STAGE_TASKS = [
+  { stage: 'Stage 0', label: 'Fetching transcript captions…', hint: 'Fast caption track first, local Whisper fallback if missing' },
+  { stage: 'Stage 1', label: 'Segmenting lecture into pages…', hint: 'Finding natural topic boundaries on sentence ends' },
+  { stage: 'Stage 2', label: 'Scanning for live corrections…', hint: 'Detecting self-repairs and “let me rephrase” cues' },
+  { stage: 'Stage 3', label: 'Retrieving Concept Index context…', hint: 'Linking prior definitions, formulas, and Page N−1 flow' },
+  { stage: 'Stage 4', label: 'Synthesizing notes page by page…', hint: 'Preserving worked examples, equations, and exam asides' },
+  { stage: 'Stage 5', label: 'Verifying citation grounding…', hint: 'Checking every cross-reference against its source' },
+  { stage: 'Stage 6', label: 'Committing atomic page snapshots…', hint: 'Saving Concept Index evolution and checkpoint state' },
+  { stage: 'Stage 7', label: 'Running periodic drift audit…', hint: 'Cross-checking notes directly against raw transcript' },
+  { stage: 'Stages A–E', label: 'Rendering deterministic PDF layout…', hint: 'Applying template, Layout QA checks, and versioning' },
 ];
 
 type Mode = 'youtube' | 'sample' | 'json';
@@ -53,7 +70,8 @@ export default function NewLecture() {
   useEffect(() => {
     if (!running) return;
     setStep(0);
-    const t = setInterval(() => setStep((s) => Math.min(s + 1, STEPS.length - 1)), running === 'youtube' ? 6000 : 1200);
+    const intervalMs = running === 'youtube' ? 3200 : 1100;
+    const t = setInterval(() => setStep((s) => (s + 1) % STAGE_TASKS.length), intervalMs);
     return () => clearInterval(t);
   }, [running]);
 
@@ -308,42 +326,99 @@ export default function NewLecture() {
 }
 
 function ProcessingView({ step, mode, videoId }: { step: number; mode: Mode; videoId: string | null }) {
+  const [elapsed, setElapsed] = useState(0);
+
+  useEffect(() => {
+    const start = Date.now();
+    const id = setInterval(() => setElapsed(Math.floor((Date.now() - start) / 1000)), 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  const loaderVariant = LOADER_CYCLE[step % LOADER_CYCLE.length];
+  const currentTask = STAGE_TASKS[step % STAGE_TASKS.length];
+  const mins = Math.floor(elapsed / 60);
+  const secs = elapsed % 60;
+  const elapsedLabel = mins > 0 ? `${mins}m ${String(secs).padStart(2, '0')}s` : `${secs}s`;
+
   return (
-    <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.35 }} className="mx-auto max-w-md pt-6 text-center" aria-live="polite">
-      {mode === 'youtube' && videoId ? (
-        <img src={`https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`} alt="" className="mx-auto h-32 w-56 rounded-2xl object-cover shadow-lg" />
-      ) : (
-        <div className="mx-auto grid size-16 place-items-center rounded-2xl bg-highlight text-highlight-ink">
-          <Sparkles className="size-6" />
+    <motion.div
+      initial={{ opacity: 0, y: 12 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, y: -12 }}
+      transition={{ duration: 0.35 }}
+      className="mx-auto flex min-h-[58vh] max-w-md flex-col items-center justify-center px-4 text-center"
+      aria-live="polite"
+    >
+      {/* Subtle source preview chip */}
+      {mode === 'youtube' && videoId && (
+        <div className="mb-8 inline-flex items-center gap-2.5 rounded-full border border-border bg-surface/80 py-1.5 pl-1.5 pr-3.5 text-xs text-muted shadow-sm backdrop-blur">
+          <img
+            src={`https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`}
+            alt=""
+            className="h-6 w-10 rounded-full object-cover"
+          />
+          <span className="font-mono">{videoId}</span>
         </div>
       )}
-      <h2 className="mt-8 text-2xl font-semibold tracking-tight">Taking notes…</h2>
-      <p className="mt-2 text-sm text-muted">
-        {mode === 'youtube' ? 'Keep this tab open. Long lectures can take a few minutes.' : 'This only takes a few seconds.'}
+
+      {/* Centered rotating loader template */}
+      <div className="relative flex h-24 w-24 items-center justify-center rounded-3xl border border-border/70 bg-surface shadow-[0_20px_50px_-28px_rgba(0,0,0,0.28)]">
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={loaderVariant}
+            initial={{ opacity: 0, scale: 0.8 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.8 }}
+            transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+            className="flex items-center justify-center"
+          >
+            <Loader variant={loaderVariant} size={48} label={currentTask.label} />
+          </motion.div>
+        </AnimatePresence>
+      </div>
+
+      {/* Claude-style smoothly swapping stage task status */}
+      <div className="mt-7 min-h-[76px] w-full">
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={currentTask.stage}
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+            className="flex flex-col items-center"
+          >
+            <span className="inline-flex items-center rounded-full bg-surface-2 px-2.5 py-0.5 font-mono text-[11px] font-medium uppercase tracking-[0.06em] text-muted">
+              {currentTask.stage}
+            </span>
+            <p className="mt-2.5 text-[16px] font-medium tracking-[-0.01em] text-foreground">
+              {currentTask.label}
+            </p>
+            <p className="mt-1 max-w-xs text-[13px] text-muted">{currentTask.hint}</p>
+          </motion.div>
+        </AnimatePresence>
+      </div>
+
+      {/* Subtle stage dot indicator & elapsed timer */}
+      <div className="mt-6 flex items-center gap-1.5" aria-hidden="true">
+        {STAGE_TASKS.map((t, i) => (
+          <span
+            key={t.stage}
+            className={cn(
+              'h-1.5 rounded-full transition-all duration-300',
+              i === step
+                ? 'w-5 bg-foreground'
+                : i < step
+                  ? 'w-1.5 bg-foreground/45'
+                  : 'w-1.5 bg-border'
+            )}
+          />
+        ))}
+      </div>
+
+      <p className="mt-4 font-mono text-[11px] tabular-nums text-muted">
+        {mode === 'youtube' ? 'Long lectures take a few minutes' : 'Usually finishes in seconds'} · {elapsedLabel}
       </p>
-      <ol className="mt-10 space-y-2 text-left">
-        {STEPS.map((s, i) => {
-          const state = i < step ? 'done' : i === step ? 'active' : 'todo';
-          return (
-            <li key={s.label} className={cn('flex items-center gap-4 rounded-xl border p-4 transition-colors', state === 'active' ? 'border-border bg-surface' : 'border-transparent')}>
-              <span
-                className={cn(
-                  'grid size-7 shrink-0 place-items-center rounded-full text-xs',
-                  state === 'done' && 'bg-success text-white',
-                  state === 'active' && 'bg-primary text-primary-foreground',
-                  state === 'todo' && 'bg-surface-2 text-muted'
-                )}
-              >
-                {state === 'done' ? <Check className="size-3.5" /> : state === 'active' ? <Loader2 className="size-3.5 animate-spin" /> : i + 1}
-              </span>
-              <span>
-                <span className={cn('block text-sm font-medium', state === 'todo' && 'text-muted')}>{s.label}</span>
-                <span className="block text-xs text-muted">{s.hint}</span>
-              </span>
-            </li>
-          );
-        })}
-      </ol>
     </motion.div>
   );
 }

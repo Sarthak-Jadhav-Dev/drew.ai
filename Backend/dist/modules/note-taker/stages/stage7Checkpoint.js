@@ -7,11 +7,17 @@
 export async function runStage7Checkpoint(pagesSpan, notesSpan, correctionsLog, provider) {
     const firstPage = pagesSpan[0].page_number;
     const lastPage = pagesSpan[pagesSpan.length - 1].page_number;
-    const rawTranscriptSpan = pagesSpan.map((p) => `[Page ${p.page_number}] ${p.raw_text}`).join('\n\n');
+    const rawTranscriptSpan = pagesSpan.map((p) => `[P${p.page_number}] ${p.raw_text}`).join('\n');
+    // Compact bulleted claims keep Stage 7 payloads lightweight on free-tier token limits
     const accumulatedNotesMarkdown = notesSpan
-        .map((n) => `## Page ${n.page_number}\n` +
-        n.headings.map((h) => `### ${h.heading}\n${h.content_markdown}`).join('\n\n'))
-        .join('\n\n');
+        .map((n) => `[P${n.page_number}] ` +
+        n.headings
+            .map((h) => {
+            const snippet = h.content_markdown.replace(/\s+/g, ' ').trim().slice(0, 260);
+            return `• (${h.type}) ${h.heading}: ${snippet}`;
+        })
+            .join('\n'))
+        .join('\n');
     const findings = await provider.auditCheckpoint({
         pageRange: [firstPage, lastPage],
         rawTranscriptSpan,

@@ -6,8 +6,12 @@ import { app } from '../src/server.js';
 
 let server: http.Server;
 let baseUrl: string;
+let savedOpenRouterKey: string | undefined;
 
 beforeAll(async () => {
+  // Keep automated tests deterministic & offline (don't spend live OpenRouter API quota)
+  savedOpenRouterKey = process.env.OPENROUTER_API_KEY;
+  delete process.env.OPENROUTER_API_KEY;
   await new Promise<void>((resolve) => {
     server = app.listen(0, '127.0.0.1', () => resolve());
   });
@@ -16,6 +20,10 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  if (savedOpenRouterKey !== undefined) {
+    process.env.OPENROUTER_API_KEY = savedOpenRouterKey;
+  }
+  server.closeAllConnections?.();
   await new Promise<void>((resolve, reject) => {
     server.close((err) => (err ? reject(err) : resolve()));
   });

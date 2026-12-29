@@ -1,4 +1,44 @@
-import { computeDeterministicEmbedding, extractKeywords, formatTimestamp, stripFillerWords, tokenOverlapRatio, } from './utils.js';
+import { computeDeterministicEmbedding, extractKeywords, formatTimestamp, normalizeTranscriptForPrompt, stripFillerWords, tokenOverlapRatio, } from './utils.js';
+/**
+ * Thrown on transient upstream LLM failures (429, 5xx, timeouts) when `strictCheckpoint` is enabled,
+ * so the orchestrator can persist the per-page checkpoint and pause instead of silently degrading.
+ */
+export class RetryableLLMError extends Error {
+    stage;
+    statusCode;
+    constructor(message, stage, statusCode) {
+        super(message);
+        this.stage = stage;
+        this.statusCode = statusCode;
+        this.name = 'RetryableLLMError';
+    }
+}
+/**
+ * Build a compact summary of Page N-1 instead of dumping full indented JSON boilerplate.
+ */
+export function formatPreviousPageSummary(note) {
+    const headingsList = note.headings
+        .map((h) => `- (${h.type}) ${h.heading}`)
+        .join('\n');
+    const conceptIds = [
+        ...new Set(note.headings.flatMap((h) => [
+            ...h.links.map((l) => l.concept_id),
+            ...(h.supersedes?.target_kind === 'concept' ? [h.supersedes.target] : []),
+        ])),
+    ];
+    const tailHeadings = note.headings.slice(-2);
+    const tailExcerpt = tailHeadings
+        .map((h) => `### ${h.heading}\n${h.content_markdown.trim().slice(0, 400)}`)
+        .join('\n');
+    const lines = [`Page ${note.page_number} headings:\n${headingsList}`];
+    if (conceptIds.length > 0) {
+        lines.push(`Referenced concepts: ${conceptIds.join(', ')}`);
+    }
+    if (tailExcerpt) {
+        lines.push(`Recent notes:\n${tailExcerpt}`);
+    }
+    return lines.join('\n');
+}
 export const STAGE4_SYSTEM_PROMPT = `You are a fast, diligent student transcribing and organizing a lecture in real time — NOT a summarizer.
 
 Hard rules:
@@ -19,7 +59,7 @@ class CostTracker {
     constructor(maxCalls) {
         this.maxCalls = maxCalls;
     }
-    record(stage, estimatedTokens, costPer1kTokens) {
+    record(stage, estimatedTokens, costPer1kTokens, cachedTokens = 0) {
         if (this.totalCalls >= this.maxCalls) {
             throw new Error(`LLM cost ceiling reached (${this.maxCalls} calls max). Aborting further model calls.`);
         }
@@ -28,12 +68,22 @@ class CostTracker {
             stage,
             calls: 0,
             estimated_tokens: 0,
+            cached_tokens: 0,
             estimated_cost_usd: 0,
         };
         existing.calls += 1;
         existing.estimated_tokens += estimatedTokens;
+        existing.cached_tokens = (existing.cached_tokens ?? 0) + cachedTokens;
         existing.estimated_cost_usd = Number((existing.estimated_cost_usd + (estimatedTokens / 1000) * costPer1kTokens).toFixed(6));
         this.byStage.set(stage, existing);
+    }
+    addCachedTokens(stage, cachedTokens) {
+        if (cachedTokens <= 0)
+            return;
+        const existing = this.byStage.get(stage);
+        if (existing) {
+            existing.cached_tokens = (existing.cached_tokens ?? 0) + cachedTokens;
+        }
     }
     getLogs() {
         return [...this.byStage.values()];
@@ -364,32 +414,98 @@ export class OpenRouterProvider {
             headers['X-Title'] = this.config.appName;
         return headers;
     }
-    async chatJson(stage, model, systemPrompt, userPrompt, costPer1k = 0) {
-        const estTokens = Math.ceil((systemPrompt.length + userPrompt.length) / 4) + 400;
-        const isFree = model.includes('/free') || model.endsWith(':free');
-        this.tracker.record(stage, estTokens, isFree ? 0 : costPer1k);
-        const res = await fetch(`${this.config.baseUrl.replace(/\/$/, '')}/chat/completions`, {
-            method: 'POST',
-            headers: this.getHeaders(),
-            body: JSON.stringify({
-                model,
-                temperature: 0,
-                response_format: { type: 'json_object' },
-                messages: [
-                    { role: 'system', content: systemPrompt },
-                    { role: 'user', content: userPrompt },
+    buildSystemMessage(systemPrompt) {
+        // When prompt caching is explicitly enabled (e.g., on a pinned caching-capable model),
+        // mark the static system prompt block as ephemeral cacheable.
+        if (this.config.enablePromptCaching) {
+            return {
+                role: 'system',
+                content: [
+                    {
+                        type: 'text',
+                        text: systemPrompt,
+                        cache_control: { type: 'ephemeral' },
+                    },
                 ],
-            }),
+            };
+        }
+        return { role: 'system', content: systemPrompt };
+    }
+    isRetryableStatus(status) {
+        return status === 429 || status === 500 || status === 502 || status === 503 || status === 504;
+    }
+    async sleep(ms) {
+        if (ms <= 0)
+            return;
+        await new Promise((resolve) => setTimeout(resolve, ms));
+    }
+    async chatJson(stage, model, systemPrompt, userPrompt, costPer1k = 0) {
+        const maxRetries = this.config.maxRetries ?? 3;
+        const baseMs = this.config.retryBaseMs ?? 2000;
+        const isFree = model.includes('/free') || model.endsWith(':free');
+        const url = `${this.config.baseUrl.replace(/\/$/, '')}/chat/completions`;
+        const body = JSON.stringify({
+            model,
+            temperature: 0,
+            response_format: { type: 'json_object' },
+            messages: [this.buildSystemMessage(systemPrompt), { role: 'user', content: userPrompt }],
         });
-        if (!res.ok) {
-            throw new Error(`OpenRouter request failed (${res.status}): ${await res.text()}`);
+        let lastErr = null;
+        let lastStatus;
+        for (let attempt = 0; attempt <= maxRetries; attempt++) {
+            const estTokens = Math.ceil((systemPrompt.length + userPrompt.length) / 4) + 400;
+            this.tracker.record(stage, estTokens, isFree ? 0 : costPer1k);
+            try {
+                const res = await fetch(url, {
+                    method: 'POST',
+                    headers: this.getHeaders(),
+                    body,
+                });
+                if (!res.ok) {
+                    lastStatus = res.status;
+                    const text = await res.text();
+                    lastErr = new Error(`OpenRouter request failed (${res.status}): ${text.slice(0, 300)}`);
+                    if (this.isRetryableStatus(res.status) && attempt < maxRetries) {
+                        const retryAfterSec = Number(res.headers.get('retry-after'));
+                        const delayMs = Number.isFinite(retryAfterSec) && retryAfterSec > 0
+                            ? retryAfterSec * 1000
+                            : baseMs * Math.pow(2, attempt) + Math.floor(Math.random() * Math.min(250, baseMs));
+                        await this.sleep(delayMs);
+                        continue;
+                    }
+                    if (this.isRetryableStatus(res.status)) {
+                        throw new RetryableLLMError(lastErr.message, stage, res.status);
+                    }
+                    throw lastErr;
+                }
+                const data = (await res.json());
+                const cachedTokens = data.usage?.prompt_tokens_details?.cached_tokens ?? 0;
+                if (cachedTokens > 0) {
+                    this.tracker.addCachedTokens(stage, cachedTokens);
+                }
+                const content = data.choices?.[0]?.message?.content;
+                if (!content) {
+                    throw new Error('OpenRouter returned empty content.');
+                }
+                return JSON.parse(content);
+            }
+            catch (err) {
+                if (err instanceof RetryableLLMError) {
+                    throw err;
+                }
+                lastErr = err instanceof Error ? err : new Error(String(err));
+                const isNetworkError = err instanceof TypeError || /timeout|fetch failed|ECONNRESET|ETIMEDOUT/i.test(lastErr.message);
+                if (isNetworkError && attempt < maxRetries) {
+                    await this.sleep(baseMs * Math.pow(2, attempt));
+                    continue;
+                }
+                if (isNetworkError) {
+                    throw new RetryableLLMError(lastErr.message, stage, lastStatus);
+                }
+                throw lastErr;
+            }
         }
-        const data = (await res.json());
-        const content = data.choices?.[0]?.message?.content;
-        if (!content) {
-            throw new Error('OpenRouter returned empty content.');
-        }
-        return JSON.parse(content);
+        throw new RetryableLLMError(lastErr?.message || `OpenRouter ${stage} failed after ${maxRetries} retries.`, stage, lastStatus);
     }
     async embed(text, stage) {
         // OpenRouter /free route targets chat models; skip remote embedding calls unless explicitly configured
@@ -418,65 +534,77 @@ export class OpenRouterProvider {
     }
     async classifyBoundary(input) {
         try {
-            return await this.chatJson('stage1_boundary_classifier', this.config.fastModel, 'Classify whether the boundary is a genuine topic change or continuation. Respond with JSON: {"isTopicChange": boolean, "confidence": number, "reason": string}.', `BEFORE:\n${input.beforeText}\n\nAFTER:\n${input.afterText}\n\nLexical cohesion score: ${input.cohesionScore}`, 0.00015);
+            return await this.chatJson('stage1_boundary_classifier', this.config.fastModel, 'Classify whether the boundary is a genuine topic change or continuation. Respond with JSON: {"isTopicChange": boolean, "confidence": number, "reason": string}.', `BEFORE:${input.beforeText}\nAFTER:${input.afterText}\nCOHESION:${input.cohesionScore}`, 0);
         }
-        catch {
+        catch (err) {
+            if (this.config.strictCheckpoint && err instanceof RetryableLLMError)
+                throw err;
             return this.fallback.classifyBoundary(input);
         }
     }
     async synthesizePage(input) {
-        const prevNotes = input.retrievalContext.previous_page_note
-            ? JSON.stringify(input.retrievalContext.previous_page_note, null, 2)
-            : 'None (this is Page 1).';
+        const prevSummary = input.retrievalContext.previous_page_note
+            ? formatPreviousPageSummary(input.retrievalContext.previous_page_note)
+            : 'None (Page 1).';
         const conceptHits = input.retrievalContext.concept_hits.map((h) => ({
             concept_id: h.concept.concept_id,
             title: h.concept.title,
-            description: h.concept.description,
+            description: h.concept.description.slice(0, 180),
             first_page: h.concept.first_page,
             similarity: Number(h.similarity.toFixed(3)),
         }));
-        const pageHits = input.retrievalContext.used_page_vector_fallback
-            ? input.retrievalContext.page_hits.map((p) => ({
-                page_number: p.page_number,
-                similarity: Number(p.similarity.toFixed(3)),
-                excerpt: p.text.slice(0, 500),
-            }))
-            : [];
-        const userPrompt = JSON.stringify({
-            page_number: input.page.page_number,
-            timestamp_range: [input.page.start_ts, input.page.end_ts],
-            raw_page_text: input.page.raw_text,
-            stage2_correction_candidates: input.correctionCandidates,
-            stage3_previous_page_notes_verbatim: prevNotes,
-            stage3_concept_index_hits: conceptHits,
-            stage3_page_vector_fallback_hits: pageHits,
-        }, null, 2);
+        // Static-to-dynamic ordering for prompt caching readiness (no pretty-print whitespace!)
+        const contextPayload = {
+            prev: prevSummary,
+            concepts: conceptHits,
+            page: input.page.page_number,
+            ts: [input.page.start_ts, input.page.end_ts],
+        };
+        if (input.retrievalContext.used_page_vector_fallback && input.retrievalContext.page_hits.length > 0) {
+            contextPayload.fallback_pages = input.retrievalContext.page_hits.map((p) => ({
+                p: p.page_number,
+                sim: Number(p.similarity.toFixed(3)),
+                text: p.text.slice(0, 360),
+            }));
+        }
+        if (input.correctionCandidates.length > 0) {
+            contextPayload.correction_hints = input.correctionCandidates;
+        }
+        // Most dynamic content placed last so preceding context stays cache-friendly
+        contextPayload.raw_text = normalizeTranscriptForPrompt(input.page.raw_text);
+        const userPrompt = JSON.stringify(contextPayload);
         try {
-            const parsed = await this.chatJson('stage4_synthesis', this.config.model, STAGE4_SYSTEM_PROMPT, userPrompt, 0.0006);
+            const parsed = await this.chatJson('stage4_synthesis', this.config.model, STAGE4_SYSTEM_PROMPT, userPrompt, 0);
             return {
                 ...parsed,
                 page_number: input.page.page_number,
                 timestamp_range: [input.page.start_ts, input.page.end_ts],
             };
         }
-        catch {
+        catch (err) {
+            if (this.config.strictCheckpoint && err instanceof RetryableLLMError)
+                throw err;
             return this.fallback.synthesizePage(input);
         }
     }
     async verifyCitation(input) {
         try {
-            return await this.chatJson('stage5_citation_verifier', this.config.fastModel, 'Decide if the cited content genuinely supports or relates to the new claim. Respond with JSON: {"supported": boolean, "confidence": number, "reason": string}.', `RELATION: ${input.relation}\nNEW CLAIM:\n${input.claimText}\n\nCITED (${input.citedLabel}):\n${input.citedText}`, 0.00015);
+            return await this.chatJson('stage5_citation_verifier', this.config.fastModel, 'Decide if the cited content genuinely supports or relates to the new claim. Respond with JSON: {"supported": boolean, "confidence": number, "reason": string}.', `REL:${input.relation}\nCLAIM:${input.claimText}\nCITED(${input.citedLabel}):${input.citedText}`, 0);
         }
-        catch {
+        catch (err) {
+            if (this.config.strictCheckpoint && err instanceof RetryableLLMError)
+                throw err;
             return this.fallback.verifyCitation(input);
         }
     }
     async auditCheckpoint(input) {
         try {
-            const res = await this.chatJson('stage7_checkpoint_audit', this.config.fastModel, 'Compare accumulated lecture notes against the raw transcript span to catch omissions, formula drift, missing exam emphasis, or contradictions. Respond with JSON: {"findings": [{"page_range": [start, end], "kind": "omission|contradiction|formula_drift|emphasis_missing", "description": string, "transcript_excerpt": string, "suggested_fix": string}]}.', `PAGE RANGE: ${input.pageRange.join('-')}\n\nRAW TRANSCRIPT:\n${input.rawTranscriptSpan.slice(0, 12000)}\n\nACCUMULATED NOTES:\n${input.accumulatedNotesMarkdown.slice(0, 12000)}`, 0.00025);
+            const res = await this.chatJson('stage7_checkpoint_audit', this.config.fastModel, 'Compare accumulated lecture notes against the raw transcript span to catch omissions, formula drift, missing exam emphasis, or contradictions. Respond with JSON: {"findings": [{"page_range": [start, end], "kind": "omission|contradiction|formula_drift|emphasis_missing", "description": string, "transcript_excerpt": string, "suggested_fix": string}]}.', `RANGE:${input.pageRange.join('-')}\nRAW:${normalizeTranscriptForPrompt(input.rawTranscriptSpan).slice(0, 8000)}\nNOTES:${input.accumulatedNotesMarkdown.slice(0, 6000)}`, 0);
             return Array.isArray(res.findings) ? res.findings : [];
         }
-        catch {
+        catch (err) {
+            if (this.config.strictCheckpoint && err instanceof RetryableLLMError)
+                throw err;
             return this.fallback.auditCheckpoint(input);
         }
     }
@@ -487,7 +615,7 @@ export class OpenRouterProvider {
         return this.tracker.getTotalCalls();
     }
 }
-export function createLLMProvider(maxLlmCalls) {
+export function createLLMProvider(maxLlmCalls, opts = {}) {
     const apiKey = process.env.OPENROUTER_API_KEY?.trim();
     if (apiKey) {
         return new OpenRouterProvider({
@@ -498,6 +626,8 @@ export function createLLMProvider(maxLlmCalls) {
             embeddingModel: process.env.EMBEDDING_MODEL?.trim() || '',
             siteUrl: process.env.OPENROUTER_SITE_URL?.trim() || 'http://localhost:5173',
             appName: process.env.OPENROUTER_APP_NAME?.trim() || 'drew.ai',
+            enablePromptCaching: process.env.OPENROUTER_ENABLE_PROMPT_CACHING === 'true',
+            strictCheckpoint: opts.strictCheckpoint ?? false,
             maxLlmCalls,
         });
     }

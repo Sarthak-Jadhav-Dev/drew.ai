@@ -1,3 +1,4 @@
+import { computeDeterministicEmbedding, cosineSimilarity, tokenOverlapRatio } from '../utils.js';
 /**
  * Stage 5 — Citation Grounding Verification.
  * Checks every `links` and `supersedes` reference against the actual cited concept/page.
@@ -8,7 +9,30 @@ export async function runStage5VerifyCitations(note, store, provider, config) {
     const strippedCitations = [];
     const conceptMap = new Map(store.concepts.map((c) => [c.concept_id, c]));
     const pageMap = new Map(store.committedPages.map((p) => [p.page_number, p]));
-    const verifyWithRetry = async (claimText, relation, citedText, citedLabel) => {
+    const computeLocalGroundingScore = (claimText, citedText) => {
+        const forward = tokenOverlapRatio(claimText, citedText);
+        const reverse = tokenOverlapRatio(citedText, claimText);
+        const embSim = Math.max(0, cosineSimilarity(computeDeterministicEmbedding(claimText, 256), computeDeterministicEmbedding(citedText, 256)));
+        return Number(Math.min(0.99, forward * 0.45 + reverse * 0.15 + embSim * 0.4).toFixed(3));
+    };
+    const verifyWithPreFilter = async (claimText, relation, citedText, citedLabel) => {
+        // Cheap deterministic local pre-filter (0 API tokens)
+        const localScore = computeLocalGroundingScore(claimText, citedText);
+        if (localScore >= config.citationAutoAcceptThreshold) {
+            return {
+                supported: true,
+                confidence: localScore,
+                reason: `high_local_grounding (${localScore.toFixed(2)} >= ${config.citationAutoAcceptThreshold}) against ${citedLabel}.`,
+            };
+        }
+        if (relation !== 'supersedes' && localScore < config.citationAutoRejectThreshold) {
+            return {
+                supported: false,
+                confidence: localScore,
+                reason: `low_local_grounding (${localScore.toFixed(2)} < ${config.citationAutoRejectThreshold}) against ${citedLabel}.`,
+            };
+        }
+        // Borderline case -> consult LLM verifier
         let lastError;
         for (let attempt = 0; attempt <= config.maxVerificationRetries; attempt++) {
             try {
@@ -41,7 +65,7 @@ export async function runStage5VerifyCitations(note, store, provider, config) {
                 continue;
             }
             const citedText = `${concept.title}. ${concept.description} ${concept.keywords.join(' ')}`;
-            const verdict = await verifyWithRetry(`${heading.heading}\n${heading.content_markdown}`, link.relation, citedText, `${concept.concept_id} (${concept.title})`);
+            const verdict = await verifyWithPreFilter(`${heading.heading}\n${heading.content_markdown}`, link.relation, citedText, `${concept.concept_id} (${concept.title})`);
             if (verdict.supported && verdict.confidence >= Math.min(config.citationConfidenceThreshold, 0.28)) {
                 verifiedLinks.push({
                     ...link,
@@ -93,7 +117,7 @@ export async function runStage5VerifyCitations(note, store, provider, config) {
                 verifiedSupersedes = null;
             }
             else {
-                const verdict = await verifyWithRetry(`${heading.heading}\n${heading.content_markdown}`, 'supersedes', citedText, citedLabel);
+                const verdict = await verifyWithPreFilter(`${heading.heading}\n${heading.content_markdown}`, 'supersedes', citedText, citedLabel);
                 if (!verdict.supported) {
                     strippedCitations.push({
                         page_number: note.page_number,

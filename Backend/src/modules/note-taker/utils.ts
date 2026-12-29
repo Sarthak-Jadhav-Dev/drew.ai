@@ -61,6 +61,19 @@ export function stripFillerWords(text: string): string {
 }
 
 /**
+ * Clean transcript text before sending to Stage 4 synthesis LLM:
+ * strips verbal fillers and collapses immediate consecutive duplicate words ("the the" -> "the").
+ * Original `raw_text` remains untouched on `LecturePage` for Stage 7 drift auditing.
+ */
+export function normalizeTranscriptForPrompt(text: string): string {
+  const stripped = stripFillerWords(text);
+  return stripped
+    .replace(/\b([a-zA-Z0-9']+)(\s+\1\b)+/gi, '$1')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+/**
  * Deterministic hashed bag-of-words + bigram dense embedding (no external API needed).
  * L2-normalized so dot product equals cosine similarity.
  */

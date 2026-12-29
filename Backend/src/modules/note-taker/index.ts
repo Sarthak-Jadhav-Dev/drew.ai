@@ -11,56 +11,177 @@ import { runStage7Checkpoint } from './stages/stage7Checkpoint.js';
 import {
   DEFAULT_NOTE_TAKER_CONFIG,
   LectureInputSchema,
+  type BoundaryEvaluationLog,
   type CorrectionRecord,
   type DriftReport,
   type LectureInput,
+  type LecturePage,
   type NoteTakerConfig,
   type NoteTakerResult,
+  type StageCostLog,
   type StrippedCitationLog,
+  type TimestampConfidence,
 } from './types.js';
+
+export interface PipelineCheckpointState {
+  video_id: string;
+  title: string;
+  course: string;
+  date: string;
+  duration_seconds: number;
+  timestamp_confidence: TimestampConfidence;
+  timestamp_warnings: string[];
+  pages: LecturePage[];
+  boundary_logs: BoundaryEvaluationLog[];
+  last_committed_page: number;
+  store: DualMemoryStore;
+  corrections: CorrectionRecord[];
+  stripped_citations: StrippedCitationLog[];
+  drift_reports: DriftReport[];
+  cost_summary: StageCostLog[];
+  concept_counter: number;
+}
 
 export interface RunNoteTakerOptions {
   config?: Partial<NoteTakerConfig>;
   provider?: LLMProvider;
+  strictCheckpoint?: boolean;
+  resumeFrom?: PipelineCheckpointState;
+  onCheckpoint?: (state: PipelineCheckpointState) => Promise<void>;
 }
 
 /**
  * Module 1 Orchestrator: Incremental, Context-Aware Lecture Note-Taker (Stages 0–7).
+ * Supports per-page checkpointing and resuming from a saved `PipelineCheckpointState`.
  * Emits both full audit state AND the decoupled Module 2 Render Document.
  */
 export async function runNoteTakerPipeline(
-  rawInput: LectureInput,
+  rawInput: LectureInput | null,
   options: RunNoteTakerOptions = {}
 ): Promise<NoteTakerResult> {
-  const input = LectureInputSchema.parse(rawInput);
-  const config: NoteTakerConfig = {
+  const resume = options.resumeFrom;
+  const userOverrides = options.config ?? {};
+  const baseConfig: NoteTakerConfig = {
     ...DEFAULT_NOTE_TAKER_CONFIG,
-    ...options.config,
+    ...userOverrides,
   };
-  const provider = options.provider ?? createLLMProvider(config.maxLlmCalls);
+  const provider =
+    options.provider ??
+    createLLMProvider(baseConfig.maxLlmCalls, {
+      strictCheckpoint: Boolean(options.strictCheckpoint),
+    });
 
-  // Stage 0 — Ingest & sentence normalization
-  const ingested = runStage0Ingest(input);
+  let videoId: string;
+  let title: string;
+  let course: string;
+  let date: string;
+  let durationSeconds: number;
+  let timestampConfidence: TimestampConfidence;
+  let timestampWarnings: string[];
+  let pages: LecturePage[];
+  let boundaryLogs: BoundaryEvaluationLog[];
+  let config: NoteTakerConfig = baseConfig;
 
-  // Stage 1 — Dynamic Segmentation ("Pages")
-  const { pages, boundaryLogs } = await runStage1Segmentation(ingested, provider, config);
+  if (resume) {
+    // Resuming from Stage 1+ checkpoint: never re-ingest or re-segment
+    videoId = resume.video_id;
+    title = resume.title;
+    course = resume.course;
+    date = resume.date;
+    durationSeconds = resume.duration_seconds;
+    timestampConfidence = resume.timestamp_confidence;
+    timestampWarnings = resume.timestamp_warnings;
+    pages = resume.pages;
+    boundaryLogs = resume.boundary_logs;
+  } else {
+    if (!rawInput) {
+      throw new Error('Either rawInput or resumeFrom checkpoint state is required.');
+    }
+    const input = LectureInputSchema.parse(rawInput);
 
-  const store: DualMemoryStore = {
-    concepts: [],
-    pageVectors: [],
-    committedPages: [],
-  };
-  const corrections: CorrectionRecord[] = [];
-  const strippedCitations: StrippedCitationLog[] = [];
-  const driftReports: DriftReport[] = [];
+    // Stage 0 — Ingest & sentence normalization
+    const ingested = runStage0Ingest(input);
 
-  let conceptCounter = 0;
+    // Adaptive page sizing for long lectures (> 60 min) unless explicitly overridden
+    if (
+      ingested.duration_seconds > 3600 &&
+      userOverrides.targetCeilingSeconds === undefined &&
+      userOverrides.hardCeilingSeconds === undefined
+    ) {
+      config = {
+        ...baseConfig,
+        targetCeilingSeconds: 600, // 10 min
+        hardCeilingSeconds: 720, // 12 min
+      };
+    }
+
+    // Stage 1 — Dynamic Segmentation ("Pages")
+    const seg = await runStage1Segmentation(ingested, provider, config);
+    videoId = ingested.video_id;
+    title = ingested.title;
+    course = ingested.course || 'General Lecture';
+    date = ingested.date || new Date().toISOString().slice(0, 10);
+    durationSeconds = ingested.duration_seconds;
+    timestampConfidence = ingested.timestamp_confidence;
+    timestampWarnings = ingested.timestamp_warnings;
+    pages = seg.pages;
+    boundaryLogs = seg.boundaryLogs;
+  }
+
+  const store: DualMemoryStore = resume
+    ? {
+        concepts: structuredClone(resume.store.concepts),
+        pageVectors: structuredClone(resume.store.pageVectors),
+        committedPages: structuredClone(resume.store.committedPages),
+      }
+    : {
+        concepts: [],
+        pageVectors: [],
+        committedPages: [],
+      };
+  const corrections: CorrectionRecord[] = resume ? structuredClone(resume.corrections) : [];
+  const strippedCitations: StrippedCitationLog[] = resume
+    ? structuredClone(resume.stripped_citations)
+    : [];
+  const driftReports: DriftReport[] = resume ? structuredClone(resume.drift_reports) : [];
+
+  let conceptCounter = resume ? resume.concept_counter : 0;
   const nextConceptId = () => {
     conceptCounter += 1;
     return `c_${String(conceptCounter).padStart(4, '0')}`;
   };
 
-  for (let i = 0; i < pages.length; i++) {
+  const buildSnapshot = (lastCommittedPage: number): PipelineCheckpointState => ({
+    video_id: videoId,
+    title,
+    course,
+    date,
+    duration_seconds: durationSeconds,
+    timestamp_confidence: timestampConfidence,
+    timestamp_warnings: timestampWarnings,
+    pages,
+    boundary_logs: boundaryLogs,
+    last_committed_page: lastCommittedPage,
+    store: {
+      concepts: structuredClone(store.concepts),
+      pageVectors: structuredClone(store.pageVectors),
+      committedPages: structuredClone(store.committedPages),
+    },
+    corrections: structuredClone(corrections),
+    stripped_citations: structuredClone(strippedCitations),
+    drift_reports: structuredClone(driftReports),
+    cost_summary: provider.getCostLogs(),
+    concept_counter: conceptCounter,
+  });
+
+  const startIndex = resume ? resume.last_committed_page : 0;
+
+  // Save initial post-Stage-1 checkpoint on fresh runs
+  if (!resume && options.onCheckpoint) {
+    await options.onCheckpoint(buildSnapshot(0));
+  }
+
+  for (let i = startIndex; i < pages.length; i++) {
     const page = pages[i];
 
     // Stage 2 — Correction Pre-Scan
@@ -97,6 +218,11 @@ export async function runNoteTakerPipeline(
       );
       driftReports.push(report);
     }
+
+    // Persist atomic per-page checkpoint so mid-run failures can resume from i + 1
+    if (options.onCheckpoint) {
+      await options.onCheckpoint(buildSnapshot(i + 1));
+    }
   }
 
   // Run final checkpoint if lecture had pages not covered by the periodic interval
@@ -112,16 +238,13 @@ export async function runNoteTakerPipeline(
     driftReports.push(report);
   }
 
-  const course = ingested.course || 'General Lecture';
-  const date = ingested.date || new Date().toISOString().slice(0, 10);
-
   // Export Compiler -> strict Module 2 Render Document contract
   const renderDocument = compileRenderDocument({
-    title: ingested.title,
+    title,
     course,
     date,
-    duration_seconds: ingested.duration_seconds,
-    timestamp_confidence: ingested.timestamp_confidence,
+    duration_seconds: durationSeconds,
+    timestamp_confidence: timestampConfidence,
     page_notes: store.committedPages,
     concepts: store.concepts,
     corrections,
@@ -134,13 +257,13 @@ export async function runNoteTakerPipeline(
   );
 
   return {
-    video_id: ingested.video_id,
-    title: ingested.title,
+    video_id: videoId,
+    title,
     course,
     date,
-    duration_seconds: ingested.duration_seconds,
-    timestamp_confidence: ingested.timestamp_confidence,
-    timestamp_warnings: ingested.timestamp_warnings,
+    duration_seconds: durationSeconds,
+    timestamp_confidence: timestampConfidence,
+    timestamp_warnings: timestampWarnings,
     provider_mode: provider.mode,
     pages,
     boundary_logs: boundaryLogs,
@@ -160,6 +283,7 @@ export async function runNoteTakerPipeline(
 }
 
 export * from './types.js';
+export { RetryableLLMError, formatPreviousPageSummary } from './llmProvider.js';
 export { compileRenderDocument } from './exportCompiler.js';
 export { runStage0Ingest } from './stages/stage0Ingest.js';
 export { runStage1Segmentation } from './stages/stage1Segment.js';

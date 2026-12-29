@@ -1,4 +1,5 @@
 import { type StoredLecture } from './models/lectureModel.js';
+import { type PipelineJobRecord, type PipelineJobSummary } from './models/pipelineJobModel.js';
 import { type StoredUser } from './models/userModel.js';
 import type { ExportRecord } from './modules/renderer/types.js';
 export declare function connectDatabase(): Promise<'mongodb' | 'in-memory'>;
@@ -15,5 +16,9 @@ export declare function listLectures(userId: string): Promise<Array<Pick<StoredL
 }>>;
 export declare function getLectureById(id: string, userId?: string): Promise<StoredLecture | null>;
 export declare function appendLectureExport(lectureId: string, userId: string, record: ExportRecord): Promise<StoredLecture | null>;
+export declare function savePipelineJob(job: PipelineJobRecord): Promise<PipelineJobRecord>;
+export declare function getPipelineJobById(jobId: string, userId?: string): Promise<PipelineJobRecord | null>;
+export declare function listPipelineJobs(userId: string): Promise<PipelineJobSummary[]>;
+export declare function deletePipelineJob(jobId: string, userId: string): Promise<boolean>;
 /** Utility for tests to clear in-memory state between runs. */
 export declare function _clearInMemoryStoreForTests(): void;

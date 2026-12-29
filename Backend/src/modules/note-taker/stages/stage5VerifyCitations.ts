@@ -5,6 +5,7 @@ import type {
   PageNote,
   StrippedCitationLog,
 } from '../types.js';
+import { computeDeterministicEmbedding, cosineSimilarity, tokenOverlapRatio } from '../utils.js';
 import type { DualMemoryStore } from './stage3Retrieve.js';
 
 export interface Stage5Output {
@@ -28,12 +29,43 @@ export async function runStage5VerifyCitations(
   const conceptMap = new Map(store.concepts.map((c) => [c.concept_id, c]));
   const pageMap = new Map(store.committedPages.map((p) => [p.page_number, p]));
 
-  const verifyWithRetry = async (
+  const computeLocalGroundingScore = (claimText: string, citedText: string): number => {
+    const forward = tokenOverlapRatio(claimText, citedText);
+    const reverse = tokenOverlapRatio(citedText, claimText);
+    const embSim = Math.max(
+      0,
+      cosineSimilarity(
+        computeDeterministicEmbedding(claimText, 256),
+        computeDeterministicEmbedding(citedText, 256)
+      )
+    );
+    return Number(Math.min(0.99, forward * 0.45 + reverse * 0.15 + embSim * 0.4).toFixed(3));
+  };
+
+  const verifyWithPreFilter = async (
     claimText: string,
     relation: string,
     citedText: string,
     citedLabel: string
   ) => {
+    // Cheap deterministic local pre-filter (0 API tokens)
+    const localScore = computeLocalGroundingScore(claimText, citedText);
+    if (localScore >= config.citationAutoAcceptThreshold) {
+      return {
+        supported: true,
+        confidence: localScore,
+        reason: `high_local_grounding (${localScore.toFixed(2)} >= ${config.citationAutoAcceptThreshold}) against ${citedLabel}.`,
+      };
+    }
+    if (relation !== 'supersedes' && localScore < config.citationAutoRejectThreshold) {
+      return {
+        supported: false,
+        confidence: localScore,
+        reason: `low_local_grounding (${localScore.toFixed(2)} < ${config.citationAutoRejectThreshold}) against ${citedLabel}.`,
+      };
+    }
+
+    // Borderline case -> consult LLM verifier
     let lastError: unknown;
     for (let attempt = 0; attempt <= config.maxVerificationRetries; attempt++) {
       try {
@@ -69,7 +101,7 @@ export async function runStage5VerifyCitations(
       }
 
       const citedText = `${concept.title}. ${concept.description} ${concept.keywords.join(' ')}`;
-      const verdict = await verifyWithRetry(
+      const verdict = await verifyWithPreFilter(
         `${heading.heading}\n${heading.content_markdown}`,
         link.relation,
         citedText,
@@ -127,7 +159,7 @@ export async function runStage5VerifyCitations(
         });
         verifiedSupersedes = null;
       } else {
-        const verdict = await verifyWithRetry(
+        const verdict = await verifyWithPreFilter(
           `${heading.heading}\n${heading.content_markdown}`,
           'supersedes',
           citedText,

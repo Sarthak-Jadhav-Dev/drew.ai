@@ -6,6 +6,12 @@ export declare function tokenize(text: string): string[];
 export declare function stemLite(token: string): string;
 export declare function stripFillerWords(text: string): string;
 /**
+ * Clean transcript text before sending to Stage 4 synthesis LLM:
+ * strips verbal fillers and collapses immediate consecutive duplicate words ("the the" -> "the").
+ * Original `raw_text` remains untouched on `LecturePage` for Stage 7 drift auditing.
+ */
+export declare function normalizeTranscriptForPrompt(text: string): string;
+/**
  * Deterministic hashed bag-of-words + bigram dense embedding (no external API needed).
  * L2-normalized so dot product equals cosine similarity.
  */

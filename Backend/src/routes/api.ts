@@ -5,16 +5,23 @@ import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import {
   appendLectureExport,
+  deletePipelineJob,
   getDbMode,
   getLectureById,
+  getPipelineJobById,
   listLectures,
+  listPipelineJobs,
   saveLecture,
+  savePipelineJob,
 } from '../db.js';
 import { requireAuth, type AuthenticatedRequest } from '../middleware/auth.js';
 import type { StoredLecture } from '../models/lectureModel.js';
+import type { PipelineJobRecord } from '../models/pipelineJobModel.js';
 import {
   LectureInputSchema,
+  RetryableLLMError,
   runNoteTakerPipeline,
+  type PipelineCheckpointState,
 } from '../modules/note-taker/index.js';
 import {
   LayoutQAError,
@@ -433,4 +440,255 @@ apiRouter.get('/exports/:filename', requireAuth, (req: AuthenticatedRequest, res
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader('Content-Disposition', `inline; filename="${filename}"`);
   fs.createReadStream(filePath).pipe(res);
+});
+
+/* ===========================================================
+ * Checkpointed & Resumable Pipeline Jobs (/api/pipeline/jobs)
+ * =========================================================== */
+
+function computeConfigHash(config: unknown): string {
+  return `sha256:${crypto
+    .createHash('sha256')
+    .update(JSON.stringify(config ?? {}))
+    .digest('hex')
+    .slice(0, 16)}`;
+}
+
+async function applyCheckpointToJob(
+  job: PipelineJobRecord,
+  state: PipelineCheckpointState
+): Promise<PipelineJobRecord> {
+  job.total_pages = state.pages.length;
+  job.last_committed_page = state.last_committed_page;
+  job.ingested_duration_seconds = state.duration_seconds;
+  job.timestamp_confidence = state.timestamp_confidence;
+  job.timestamp_warnings = state.timestamp_warnings;
+  job.pages = state.pages;
+  job.boundary_logs = state.boundary_logs;
+  job.store = state.store;
+  job.corrections = state.corrections;
+  job.stripped_citations = state.stripped_citations;
+  job.drift_reports = state.drift_reports;
+  job.cost_summary = state.cost_summary;
+  job.concept_counter = state.concept_counter;
+  job.status = 'running';
+  return savePipelineJob(job);
+}
+
+apiRouter.post('/pipeline/jobs', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const userId = req.user!.id;
+  let lectureInput;
+  let transcriptSource: StoredLecture['transcript_source'] = 'uploaded_json';
+
+  try {
+    if (req.body?.useSample) {
+      lectureInput = LectureInputSchema.parse(SAMPLE_LECTURE_INPUT);
+      transcriptSource = 'sample';
+    } else if (typeof req.body?.youtubeUrl === 'string' && req.body.youtubeUrl.trim()) {
+      const transcript = await fetchTranscriptViaPython(req.body.youtubeUrl.trim(), {
+        model: req.body?.model,
+        forceFallback: Boolean(req.body?.forceFallback),
+      });
+      lectureInput = normalizeToLectureInput(transcript, req.body?.title, req.body?.course);
+      transcriptSource = transcript.source;
+    } else {
+      const parsed = LectureInputSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          error: 'Provide youtubeUrl, useSample: true, or valid LectureInput JSON.',
+          details: parsed.error.issues,
+        });
+        return;
+      }
+      lectureInput = parsed.data;
+    }
+  } catch (err) {
+    res.status(502).json({
+      error: err instanceof Error ? err.message : 'Failed to prepare transcript input.',
+    });
+    return;
+  }
+
+  const now = new Date().toISOString();
+  const job: PipelineJobRecord = {
+    job_id: `job_${crypto.randomBytes(6).toString('hex')}`,
+    userId,
+    video_id: lectureInput.video_id,
+    title: lectureInput.title,
+    course: lectureInput.course || 'General Lecture',
+    date: lectureInput.date || now.slice(0, 10),
+    transcript_source: transcriptSource,
+    config_hash: computeConfigHash(req.body?.config),
+    status: 'running',
+    total_pages: 0,
+    last_committed_page: 0,
+    ingested_duration_seconds: 0,
+    timestamp_confidence: 'high',
+    timestamp_warnings: [],
+    pages: [],
+    boundary_logs: [],
+    store: { concepts: [], pageVectors: [], committedPages: [] },
+    corrections: [],
+    stripped_citations: [],
+    drift_reports: [],
+    cost_summary: [],
+    concept_counter: 0,
+    lecture_id: null,
+    last_error: null,
+    created_at: now,
+    updated_at: now,
+  };
+  await savePipelineJob(job);
+
+  try {
+    const result = await runNoteTakerPipeline(lectureInput, {
+      config: req.body?.config,
+      strictCheckpoint: req.body?.strictCheckpoint !== false,
+      onCheckpoint: async (state) => {
+        await applyCheckpointToJob(job, state);
+      },
+    });
+
+    const lecture: StoredLecture = {
+      id: `lec_${crypto.randomBytes(6).toString('hex')}`,
+      userId,
+      transcript_source: transcriptSource,
+      created_at: new Date().toISOString(),
+      exports: [],
+      ...result,
+    };
+    await saveLecture(lecture);
+
+    job.status = 'completed';
+    job.lecture_id = lecture.id;
+    job.last_error = null;
+    await savePipelineJob(job);
+
+    res.status(201).json({ job, lecture });
+  } catch (err) {
+    const isRetryable = err instanceof RetryableLLMError;
+    job.status = isRetryable ? 'paused' : 'failed';
+    job.last_error = {
+      page: job.last_committed_page + 1,
+      stage: isRetryable ? err.stage : 'pipeline',
+      code: isRetryable ? err.statusCode : undefined,
+      message: err instanceof Error ? err.message : String(err),
+      at: new Date().toISOString(),
+    };
+    await savePipelineJob(job);
+
+    res.status(isRetryable ? 202 : 500).json({
+      error: job.last_error.message,
+      resumable: isRetryable,
+      job,
+    });
+  }
+});
+
+apiRouter.get('/pipeline/jobs', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const jobs = await listPipelineJobs(req.user!.id);
+  res.json({ jobs });
+});
+
+apiRouter.get('/pipeline/jobs/:jobId', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const job = await getPipelineJobById(String(req.params.jobId), req.user!.id);
+  if (!job) {
+    res.status(404).json({ error: 'Pipeline job not found.' });
+    return;
+  }
+  res.json(job);
+});
+
+apiRouter.post('/pipeline/jobs/:jobId/resume', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const job = await getPipelineJobById(String(req.params.jobId), req.user!.id);
+  if (!job) {
+    res.status(404).json({ error: 'Pipeline job not found.' });
+    return;
+  }
+  if (job.status === 'completed' && job.lecture_id) {
+    const existingLecture = await getLectureById(job.lecture_id, req.user!.id);
+    res.json({ job, lecture: existingLecture, already_completed: true });
+    return;
+  }
+  if (job.pages.length === 0) {
+    res.status(409).json({ error: 'Job has no Stage 1 pages checkpoint to resume from.' });
+    return;
+  }
+
+  job.status = 'running';
+  job.last_error = null;
+  await savePipelineJob(job);
+
+  const resumeState: PipelineCheckpointState = {
+    video_id: job.video_id,
+    title: job.title,
+    course: job.course,
+    date: job.date,
+    duration_seconds: job.ingested_duration_seconds,
+    timestamp_confidence: job.timestamp_confidence,
+    timestamp_warnings: job.timestamp_warnings,
+    pages: job.pages,
+    boundary_logs: job.boundary_logs,
+    last_committed_page: job.last_committed_page,
+    store: job.store,
+    corrections: job.corrections,
+    stripped_citations: job.stripped_citations,
+    drift_reports: job.drift_reports,
+    cost_summary: job.cost_summary,
+    concept_counter: job.concept_counter,
+  };
+
+  try {
+    const result = await runNoteTakerPipeline(null, {
+      config: req.body?.config,
+      strictCheckpoint: req.body?.strictCheckpoint !== false,
+      resumeFrom: resumeState,
+      onCheckpoint: async (state) => {
+        await applyCheckpointToJob(job, state);
+      },
+    });
+
+    const lecture: StoredLecture = {
+      id: `lec_${crypto.randomBytes(6).toString('hex')}`,
+      userId: req.user!.id,
+      transcript_source: job.transcript_source,
+      created_at: new Date().toISOString(),
+      exports: [],
+      ...result,
+    };
+    await saveLecture(lecture);
+
+    job.status = 'completed';
+    job.lecture_id = lecture.id;
+    job.last_error = null;
+    await savePipelineJob(job);
+
+    res.json({ job, lecture });
+  } catch (err) {
+    const isRetryable = err instanceof RetryableLLMError;
+    job.status = isRetryable ? 'paused' : 'failed';
+    job.last_error = {
+      page: job.last_committed_page + 1,
+      stage: isRetryable ? err.stage : 'pipeline',
+      code: isRetryable ? err.statusCode : undefined,
+      message: err instanceof Error ? err.message : String(err),
+      at: new Date().toISOString(),
+    };
+    await savePipelineJob(job);
+
+    res.status(isRetryable ? 202 : 500).json({
+      error: job.last_error.message,
+      resumable: isRetryable,
+      job,
+    });
+  }
+});
+
+apiRouter.delete('/pipeline/jobs/:jobId', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const deleted = await deletePipelineJob(String(req.params.jobId), req.user!.id);
+  if (!deleted) {
+    res.status(404).json({ error: 'Pipeline job not found.' });
+    return;
+  }
+  res.json({ ok: true });
 });

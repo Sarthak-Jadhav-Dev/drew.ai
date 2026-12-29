@@ -1,0 +1,36 @@
+import mongoose, { Schema } from 'mongoose';
+const PipelineJobSchema = new Schema({
+    job_id: { type: String, required: true, unique: true, index: true },
+    userId: { type: String, required: true, index: true },
+    video_id: { type: String, required: true, index: true },
+    title: { type: String, required: true },
+    course: { type: String, required: true },
+    date: { type: String, required: true },
+    transcript_source: { type: String, required: true },
+    config_hash: { type: String, required: true },
+    status: {
+        type: String,
+        enum: ['queued', 'running', 'paused', 'failed', 'completed'],
+        required: true,
+        index: true,
+    },
+    total_pages: { type: Number, default: 0 },
+    last_committed_page: { type: Number, default: 0 },
+    ingested_duration_seconds: { type: Number, default: 0 },
+    timestamp_confidence: { type: String, default: 'high' },
+    timestamp_warnings: { type: [String], default: [] },
+    pages: { type: Schema.Types.Mixed, default: [] },
+    boundary_logs: { type: Schema.Types.Mixed, default: [] },
+    store: { type: Schema.Types.Mixed, default: { concepts: [], pageVectors: [], committedPages: [] } },
+    corrections: { type: Schema.Types.Mixed, default: [] },
+    stripped_citations: { type: Schema.Types.Mixed, default: [] },
+    drift_reports: { type: Schema.Types.Mixed, default: [] },
+    cost_summary: { type: Schema.Types.Mixed, default: [] },
+    concept_counter: { type: Number, default: 0 },
+    lecture_id: { type: String, default: null },
+    last_error: { type: Schema.Types.Mixed, default: null },
+    created_at: { type: String, required: true },
+    updated_at: { type: String, required: true },
+}, { minimize: false, versionKey: false });
+export const PipelineJobModel = mongoose.models.PipelineJob || mongoose.model('PipelineJob', PipelineJobSchema);
+//# sourceMappingURL=pipelineJobModel.js.map
