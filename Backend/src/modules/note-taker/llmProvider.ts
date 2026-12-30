@@ -1,13 +1,15 @@
-import type {
-  ConceptIndexEntry,
-  CorrectionCandidate,
-  DriftFinding,
-  LecturePage,
-  PageHeading,
-  PageNote,
-  ProposedConcept,
-  RetrievalContext,
-  StageCostLog,
+import {
+  PageNoteSchema,
+  type ConceptIndexEntry,
+  type CorrectionCandidate,
+  type DriftFinding,
+  type HeadingType,
+  type LecturePage,
+  type PageHeading,
+  type PageNote,
+  type ProposedConcept,
+  type RetrievalContext,
+  type StageCostLog,
 } from './types.js';
 import {
   computeDeterministicEmbedding,
@@ -119,12 +121,185 @@ Hard rules:
 - Preserve worked examples step by step (never collapse to "an example was given").
 - Preserve instructor emphasis and asides ("this will be on the exam", repeated points, distinctive phrasing).
 - You may compress only filler ("um", "uh", "like"), false starts, pure repetition, and administrative chatter.
-- For every content unit, decide using the provided Stage 2 correction hints and Stage 3 context:
+- For every content unit, decide using Stage 2 correction hints and Stage 3 context:
   - "new_topic" -> open a fresh heading
   - "continuation" -> append to the current open section
   - "elaboration" -> write the note AND link to an explicit concept_id (never vague "as mentioned earlier")
   - "correction" -> propose a supersession referencing an explicit concept_id or page_number with reason
-- Output strictly valid JSON matching the PageNote schema.`;
+- Output strictly valid JSON (no markdown fences) matching this exact schema:
+{"page_number":1,"timestamp_range":[0,60],"headings":[{"heading":"Short Title","type":"new_topic|continuation|elaboration|correction","section_kind":"definition|example|aside|correction|continuation","callout":null,"content_markdown":"Markdown notes","citation_ts":"00:00","links":[{"concept_id":"c_0001","relation":"elaborates|references|supersedes|builds_on","citation_ts":"00:00"}],"supersedes":null}],"proposed_concepts":[{"title":"Term","description":"Definition","keywords":["kw"],"tags":["definition"],"importance":0.8}]}`;
+
+const VALID_HEADING_TYPES = new Set<HeadingType>([
+  'new_topic',
+  'continuation',
+  'elaboration',
+  'correction',
+]);
+const VALID_SECTION_KINDS = new Set([
+  'definition',
+  'example',
+  'aside',
+  'correction',
+  'continuation',
+]);
+const VALID_RELATIONS = new Set(['elaborates', 'references', 'supersedes', 'builds_on']);
+
+function pickString(obj: Record<string, unknown>, keys: string[]): string | undefined {
+  for (const k of keys) {
+    const val = obj[k];
+    if (typeof val === 'string' && val.trim().length > 0) return val.trim();
+  }
+  return undefined;
+}
+
+/**
+ * Defensively normalize free-model LLM JSON responses into our exact PageNote shape
+ * before strict Zod validation (handles common synonym keys and markdown-wrapped output).
+ */
+export function normalizePageNoteResponse(raw: unknown, page: LecturePage): PageNote | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const rawHeadings = Array.isArray(obj.headings)
+    ? obj.headings
+    : Array.isArray(obj.sections)
+      ? obj.sections
+      : Array.isArray(obj.notes)
+        ? obj.notes
+        : [];
+
+  if (rawHeadings.length === 0) return null;
+
+  const fallbackTs = formatTimestamp(page.start_ts);
+  const headings: PageHeading[] = [];
+
+  for (let i = 0; i < rawHeadings.length; i++) {
+    const item = rawHeadings[i];
+    if (!item || typeof item !== 'object') continue;
+    const h = item as Record<string, unknown>;
+
+    const heading =
+      pickString(h, ['heading', 'title', 'name', 'section_title', 'topic', 'header']) ??
+      `Page ${page.page_number} — Part ${i + 1}`;
+    const contentMarkdown = pickString(h, [
+      'content_markdown',
+      'content',
+      'markdown',
+      'body',
+      'text',
+      'notes',
+      'summary',
+    ]);
+    if (!contentMarkdown) continue;
+
+    const rawType = (
+      pickString(h, ['type', 'heading_type', 'category', 'change_type', 'kind']) ?? ''
+    ).toLowerCase();
+    const rawKind = (pickString(h, ['section_kind', 'kind', 'category']) ?? rawType).toLowerCase();
+
+    const type: HeadingType = VALID_HEADING_TYPES.has(rawType as HeadingType)
+      ? (rawType as HeadingType)
+      : rawType.includes('correct')
+        ? 'correction'
+        : rawType.includes('elab') || rawType.includes('example')
+          ? 'elaboration'
+          : rawType.includes('cont')
+            ? 'continuation'
+            : i === 0
+              ? 'new_topic'
+              : 'continuation';
+
+    const section_kind = VALID_SECTION_KINDS.has(rawKind)
+      ? (rawKind as PageHeading['section_kind'])
+      : undefined;
+
+    const links = Array.isArray(h.links)
+      ? h.links
+          .map((l) => {
+            if (!l || typeof l !== 'object') return null;
+            const lo = l as Record<string, unknown>;
+            const concept_id = pickString(lo, ['concept_id', 'target', 'id']);
+            if (!concept_id) return null;
+            const rel = (pickString(lo, ['relation', 'type']) ?? 'references').toLowerCase();
+            return {
+              concept_id,
+              relation: (VALID_RELATIONS.has(rel) ? rel : 'references') as PageHeading['links'][number]['relation'],
+              citation_ts: pickString(lo, ['citation_ts', 'timestamp', 'ts']) ?? fallbackTs,
+            };
+          })
+          .filter((x): x is NonNullable<typeof x> => x !== null)
+      : [];
+
+    let supersedes: PageHeading['supersedes'] = null;
+    if (h.supersedes && typeof h.supersedes === 'object') {
+      const s = h.supersedes as Record<string, unknown>;
+      const target = pickString(s, ['target', 'concept_id', 'page']);
+      const reason = pickString(s, ['reason', 'note']) ?? 'Updated by instructor.';
+      if (target) {
+        supersedes = {
+          target,
+          target_kind: s.target_kind === 'page' ? 'page' : 'concept',
+          reason,
+        };
+      }
+    }
+
+    headings.push({
+      heading,
+      type,
+      section_kind,
+      callout: typeof h.callout === 'string' && h.callout.trim() ? h.callout.trim() : null,
+      content_markdown: contentMarkdown,
+      citation_ts: pickString(h, ['citation_ts', 'timestamp', 'ts']) ?? fallbackTs,
+      links,
+      supersedes,
+    });
+  }
+
+  if (headings.length === 0) return null;
+
+  const proposed_concepts: ProposedConcept[] = Array.isArray(obj.proposed_concepts)
+    ? obj.proposed_concepts
+        .map((c) => {
+          if (!c || typeof c !== 'object') return null;
+          const co = c as Record<string, unknown>;
+          const title = pickString(co, ['title', 'term', 'name']);
+          const description = pickString(co, ['description', 'definition', 'summary']);
+          if (!title || !description) return null;
+          return {
+            title,
+            description,
+            keywords: Array.isArray(co.keywords)
+              ? co.keywords.filter((k): k is string => typeof k === 'string')
+              : [],
+            tags: Array.isArray(co.tags)
+              ? co.tags.filter((t): t is string => typeof t === 'string')
+              : [],
+            importance:
+              typeof co.importance === 'number' && Number.isFinite(co.importance)
+                ? Math.max(0, Math.min(1, co.importance))
+                : 0.5,
+            evolves_concept_id:
+              typeof co.evolves_concept_id === 'string' ? co.evolves_concept_id : null,
+            evolution_change:
+              typeof co.evolution_change === 'string' ? co.evolution_change : null,
+            linked_concepts: Array.isArray(co.linked_concepts)
+              ? co.linked_concepts.filter((id): id is string => typeof id === 'string')
+              : [],
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => x !== null)
+    : [];
+
+  const candidate = {
+    page_number: page.page_number,
+    timestamp_range: [page.start_ts, page.end_ts] as [number, number],
+    headings,
+    proposed_concepts,
+  };
+
+  const parsed = PageNoteSchema.safeParse(candidate);
+  return parsed.success ? parsed.data : null;
+}
 
 class CostTracker {
   private byStage = new Map<string, StageCostLog>();
@@ -672,7 +847,12 @@ export class OpenRouterProvider implements LLMProvider {
         if (!content) {
           throw new Error('OpenRouter returned empty content.');
         }
-        return JSON.parse(content) as T;
+        const cleaned = content
+          .trim()
+          .replace(/^```(?:json)?\s*/i, '')
+          .replace(/\s*```$/i, '')
+          .trim();
+        return JSON.parse(cleaned) as T;
       } catch (err) {
         if (err instanceof RetryableLLMError) {
           throw err;
@@ -773,18 +953,21 @@ export class OpenRouterProvider implements LLMProvider {
     const userPrompt = JSON.stringify(contextPayload);
 
     try {
-      const parsed = await this.chatJson<PageNote>(
+      const raw = await this.chatJson<unknown>(
         'stage4_synthesis',
         this.config.model,
         STAGE4_SYSTEM_PROMPT,
         userPrompt,
         0
       );
-      return {
-        ...parsed,
-        page_number: input.page.page_number,
-        timestamp_range: [input.page.start_ts, input.page.end_ts],
-      };
+      const normalized = normalizePageNoteResponse(raw, input.page);
+      if (normalized) {
+        return normalized;
+      }
+      console.warn(
+        `[stage4] OpenRouter returned non-conforming PageNote schema on page ${input.page.page_number}; falling back to deterministic synthesis.`
+      );
+      return this.fallback.synthesizePage(input);
     } catch (err) {
       if (this.config.strictCheckpoint && err instanceof RetryableLLMError) throw err;
       return this.fallback.synthesizePage(input);

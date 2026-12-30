@@ -5,12 +5,13 @@ import { NavLink, Outlet, useLocation, useNavigate, useOutletContext } from 'rea
 import { api } from '../../api';
 import { useAuth } from '../../lib/auth';
 import { cn } from '../../lib/utils';
-import type { HealthResponse, LectureSummary } from '../../types';
+import type { HealthResponse, LectureSummary, PipelineJobSummary } from '../../types';
 import { LogoMark } from '../ui/logo';
 import { ThemeToggle } from '../ui/theme-toggle';
 
 export interface ShellContext {
   lectures: LectureSummary[];
+  jobs: PipelineJobSummary[];
   lecturesLoading: boolean;
   refreshLectures: () => Promise<void>;
   health: HealthResponse | null;
@@ -29,19 +30,26 @@ export function AppShell() {
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem(COLLAPSE_KEY) === '1');
   const [mobileOpen, setMobileOpen] = useState(false);
   const [lectures, setLectures] = useState<LectureSummary[]>([]);
+  const [jobs, setJobs] = useState<PipelineJobSummary[]>([]);
   const [lecturesLoading, setLecturesLoading] = useState(true);
   const [health, setHealth] = useState<HealthResponse | null>(null);
 
   const refreshLectures = useCallback(async () => {
     try {
-      const res = await api.listLectures();
-      setLectures(res.lectures);
+      const [lecRes, jobRes] = await Promise.all([
+        api.listLectures(),
+        api.listJobs().catch(() => ({ jobs: [] as PipelineJobSummary[] })),
+      ]);
+      setLectures(lecRes.lectures);
+      setJobs(jobRes.jobs);
     } catch {
       // keep whatever we had; the page shows its own errors
     } finally {
       setLecturesLoading(false);
     }
   }, []);
+
+  const activeJobs = jobs.filter((j) => j.status !== 'completed');
 
   useEffect(() => {
     void refreshLectures();
@@ -114,10 +122,37 @@ export function AppShell() {
                 <div className="skeleton h-4 rounded" />
                 <div className="skeleton h-4 w-2/3 rounded" />
               </div>
-            ) : lectures.length === 0 ? (
+            ) : lectures.length === 0 && activeJobs.length === 0 ? (
               <p className="px-3 text-[13px] text-muted">Nothing here yet. Paste a link to start.</p>
             ) : (
               <ul className="space-y-0.5">
+                {activeJobs.slice(0, 6).map((j) => (
+                  <li key={j.job_id}>
+                    <NavLink
+                      to="/home"
+                      title={`${j.title} — ${j.status} (${j.last_committed_page}/${j.total_pages || '?'} pages)`}
+                      className="flex items-center gap-2 truncate rounded-lg px-3 py-2 text-[13.5px] text-muted transition-colors hover:bg-surface-2 hover:text-foreground"
+                    >
+                      <span
+                        className={cn(
+                          'size-2 shrink-0 rounded-full',
+                          j.status === 'running' && 'animate-pulse bg-ring',
+                          j.status === 'paused' && 'bg-highlight-ink dark:bg-highlight',
+                          j.status === 'failed' && 'bg-danger',
+                          j.status === 'queued' && 'bg-muted'
+                        )}
+                      />
+                      <span className="truncate">{j.title}</span>
+                      <span className="ml-auto shrink-0 font-mono text-[10px] uppercase text-muted">
+                        {j.status === 'running'
+                          ? j.total_pages > 0
+                            ? `${j.last_committed_page}/${j.total_pages}`
+                            : '…'
+                          : j.status}
+                      </span>
+                    </NavLink>
+                  </li>
+                ))}
                 {lectures.slice(0, 12).map((l) => (
                   <li key={l.id}>
                     <NavLink
@@ -214,13 +249,13 @@ export function AppShell() {
           <div className="ml-auto flex items-center gap-2">
             <span className="hidden items-center gap-1.5 rounded-full border border-border px-2.5 py-1 text-xs text-muted sm:inline-flex">
               <span className={cn('size-1.5 rounded-full', health?.ok ? 'bg-success' : 'bg-danger')} />
-              {health?.ok ? 'Service online' : 'Service offline'}
+              {health?.ok ? '' : 'Service offline'}
             </span>
           </div>
         </header>
 
         <main className="flex-1">
-          <Outlet context={{ lectures, lecturesLoading, refreshLectures, health } satisfies ShellContext} />
+          <Outlet context={{ lectures, jobs, lecturesLoading, refreshLectures, health } satisfies ShellContext} />
         </main>
       </div>
     </div>

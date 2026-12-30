@@ -91,6 +91,8 @@ export default function NewLecture() {
     }
     setError(null);
     setRunning('youtube');
+    // Refresh sidebar shortly after starting so the new YouTube job appears in Recent executions
+    const pollTimer = setTimeout(() => void refreshLectures(), 1500);
     try {
       const res = await api.runFullPipeline({
         youtubeUrl: url.trim(),
@@ -101,8 +103,11 @@ export default function NewLecture() {
       });
       await finish(res.lecture.id, res.export_error);
     } catch (err) {
+      await refreshLectures();
       setError(err instanceof Error ? err.message : 'Something went wrong while processing this video.');
       setRunning(null);
+    } finally {
+      clearTimeout(pollTimer);
     }
   };
 
@@ -326,6 +331,7 @@ export default function NewLecture() {
 }
 
 function ProcessingView({ step, mode, videoId }: { step: number; mode: Mode; videoId: string | null }) {
+  const navigate = useNavigate();
   const [elapsed, setElapsed] = useState(0);
 
   useEffect(() => {
@@ -419,6 +425,19 @@ function ProcessingView({ step, mode, videoId }: { step: number; mode: Mode; vid
       <p className="mt-4 font-mono text-[11px] tabular-nums text-muted">
         {mode === 'youtube' ? 'Long lectures take a few minutes' : 'Usually finishes in seconds'} · {elapsedLabel}
       </p>
+
+      {mode === 'youtube' && (
+        <div className="mt-6 flex flex-wrap items-center justify-center gap-2">
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={() => navigate('/home')}
+          >
+            Run in background &amp; view recent
+          </Button>
+        </div>
+      )}
     </motion.div>
   );
 }

@@ -4,6 +4,7 @@ import type {
   ExportRecord,
   HealthResponse,
   LectureSummary,
+  PipelineJobSummary,
   PreviewResponse,
   RenderDocument,
   StoredLecture,
@@ -93,6 +94,16 @@ export const api = {
   // Protected Pipeline & Lecture endpoints
   listLectures: () => requestJson<{ lectures: LectureSummary[] }>('/api/lectures'),
   getLecture: (id: string) => requestJson<StoredLecture>(`/api/lectures/${encodeURIComponent(id)}`),
+  listJobs: () => requestJson<{ jobs: PipelineJobSummary[] }>('/api/pipeline/jobs'),
+  resumeJob: (jobId: string) =>
+    requestJson<{ job: PipelineJobSummary; lecture: StoredLecture }>(
+      `/api/pipeline/jobs/${encodeURIComponent(jobId)}/resume`,
+      { method: 'POST' }
+    ),
+  deleteJob: (jobId: string) =>
+    requestJson<{ ok: boolean }>(`/api/pipeline/jobs/${encodeURIComponent(jobId)}`, {
+      method: 'DELETE',
+    }),
   runSampleNoteTaker: () =>
     requestJson<StoredLecture>('/api/note-taker/run', {
       method: 'POST',

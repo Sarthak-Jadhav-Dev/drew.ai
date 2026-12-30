@@ -13,7 +13,11 @@ import {
   type LectureInput,
   type PipelineCheckpointState,
 } from '../src/modules/note-taker/index.js';
-import { DeterministicLocalProvider, OpenRouterProvider } from '../src/modules/note-taker/llmProvider.js';
+import {
+  DeterministicLocalProvider,
+  OpenRouterProvider,
+  normalizePageNoteResponse,
+} from '../src/modules/note-taker/llmProvider.js';
 import { normalizeTranscriptForPrompt } from '../src/modules/note-taker/utils.js';
 import { app } from '../src/server.js';
 
@@ -277,6 +281,44 @@ describe('Phase 2 & 3: Checkpointing, Resume & Prompt Caching', () => {
     } finally {
       fetchMock.mockRestore();
     }
+  });
+
+  it('normalizePageNoteResponse maps common LLM synonym keys and rejects empty payloads', () => {
+    const page = {
+      page_number: 2,
+      start_ts: 60,
+      end_ts: 120,
+      raw_text: 'Sample text',
+      sentence_units: [],
+      boundary_confidence: 1,
+      boundary_reason: 'end_of_lecture' as const,
+    };
+    const normalized = normalizePageNoteResponse(
+      {
+        headings: [
+          {
+            title: 'Chain Rule',
+            category: 'definition',
+            content: 'If y = f(g(x)), then dy/dx = f\'(g(x)) * g\'(x).',
+          },
+          {
+            name: 'Worked Example',
+            kind: 'example',
+            body: 'Step 1: Let u = 3x^2 + 1.',
+          },
+        ],
+      },
+      page
+    );
+    expect(normalized).not.toBeNull();
+    expect(normalized!.headings).toHaveLength(2);
+    expect(normalized!.headings[0].heading).toBe('Chain Rule');
+    expect(normalized!.headings[0].content_markdown).toContain('dy/dx');
+    expect(normalized!.headings[1].type).toBe('elaboration');
+    expect(normalized!.headings[1].section_kind).toBe('example');
+
+    // Completely invalid payload safely returns null so provider falls back
+    expect(normalizePageNoteResponse({ headings: [{ foo: 'bar' }] }, page)).toBeNull();
   });
 });
 

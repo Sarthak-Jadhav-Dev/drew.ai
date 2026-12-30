@@ -150,6 +150,26 @@ export async function getPipelineJobById(jobId, userId) {
         return null;
     return structuredClone(found);
 }
+export async function findResumableJobByVideoId(userId, videoId) {
+    if (usingMongo) {
+        const doc = await PipelineJobModel.findOne({
+            userId,
+            video_id: videoId,
+            status: { $in: ['paused', 'failed'] },
+            total_pages: { $gt: 0 },
+        })
+            .sort({ updated_at: -1 })
+            .lean();
+        return doc ?? null;
+    }
+    const matches = [...memoryJobs.values()]
+        .filter((j) => j.userId === userId &&
+        j.video_id === videoId &&
+        (j.status === 'paused' || j.status === 'failed') &&
+        j.pages.length > 0)
+        .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+    return matches[0] ? structuredClone(matches[0]) : null;
+}
 export async function listPipelineJobs(userId) {
     const docs = usingMongo
         ? (await PipelineJobModel.find({ userId }).sort({ updated_at: -1 }).lean())

@@ -199,3 +199,26 @@ export interface AuthResponse {
   token: string;
   user: AuthUser;
 }
+
+export type PipelineJobStatus = 'queued' | 'running' | 'paused' | 'failed' | 'completed';
+
+export interface PipelineJobSummary {
+  job_id: string;
+  video_id: string;
+  title: string;
+  course: string;
+  status: PipelineJobStatus;
+  total_pages: number;
+  last_committed_page: number;
+  transcript_source: string;
+  lecture_id: string | null;
+  last_error: {
+    page: number;
+    stage: string;
+    code?: number;
+    message: string;
+    at: string;
+  } | null;
+  created_at: string;
+  updated_at: string;
+}
