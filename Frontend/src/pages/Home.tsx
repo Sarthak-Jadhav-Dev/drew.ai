@@ -1,5 +1,5 @@
 import { motion } from 'motion/react';
-import { ArrowRight, ArrowUpRight, BookOpenText, FileDown, GitBranch, Layers, Link2, Loader2, Sparkles } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, BookOpenText, FileDown, GitBranch, Layers, Link2, Loader2, Play, Sparkles, Trash2 } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../api';
@@ -20,12 +20,42 @@ function greeting() {
 
 export default function Home() {
   const { user } = useAuth();
-  const { lectures, lecturesLoading, refreshLectures } = useShell();
+  const { lectures, jobs, lecturesLoading, refreshLectures } = useShell();
   const navigate = useNavigate();
   const [url, setUrl] = useState('');
   const [urlError, setUrlError] = useState<string | null>(null);
   const [sampleBusy, setSampleBusy] = useState(false);
+  const [resumingJobId, setResumingJobId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const activeJobs = jobs.filter((j) => j.status !== 'completed');
+
+  const handleResumeJob = async (jobId: string) => {
+    setError(null);
+    setResumingJobId(jobId);
+    try {
+      const res = await api.resumeJob(jobId);
+      await refreshLectures();
+      if (res.lecture?.id) {
+        navigate(`/lectures/${res.lecture.id}`);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not resume job.');
+      await refreshLectures();
+    } finally {
+      setResumingJobId(null);
+    }
+  };
+
+  const handleDeleteJob = async (jobId: string) => {
+    setError(null);
+    try {
+      await api.deleteJob(jobId);
+      await refreshLectures();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not delete job.');
+    }
+  };
 
   const totals = lectures.reduce(
     (acc, l) => ({
@@ -126,6 +156,79 @@ export default function Home() {
           </motion.div>
         ))}
       </div>
+
+      {/* Active / Paused / Failed Executions */}
+      {activeJobs.length > 0 && (
+        <section className="mt-10">
+          <div className="mb-3 flex items-end justify-between">
+            <div>
+              <h2 className="text-lg font-semibold tracking-tight">Recent executions</h2>
+              <p className="text-sm text-muted">In-progress or paused runs saved automatically so you can resume anytime</p>
+            </div>
+          </div>
+          <div className="space-y-2.5">
+            {activeJobs.map((j) => (
+              <Card key={j.job_id} className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="truncate font-medium">{j.title}</span>
+                    <Badge tone={j.status === 'failed' ? 'danger' : j.status === 'paused' ? 'highlight' : 'outline'}>
+                      {j.status === 'running' && <Loader2 className="mr-1 inline size-3 animate-spin" />}
+                      {j.status}
+                    </Badge>
+                    <span className="font-mono text-xs text-muted">
+                      {j.total_pages > 0 ? `${j.last_committed_page}/${j.total_pages} pages` : 'Fetching transcript…'}
+                    </span>
+                  </div>
+                  {j.last_error && (
+                    <p className="mt-1 truncate text-xs text-danger">
+                      Page {j.last_error.page} ({j.last_error.stage}): {j.last_error.message}
+                    </p>
+                  )}
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  {(j.status === 'paused' || j.status === 'failed') &&
+                    (j.total_pages > 0 ? (
+                      <Button
+                        size="sm"
+                        onClick={() => void handleResumeJob(j.job_id)}
+                        disabled={resumingJobId === j.job_id}
+                      >
+                        {resumingJobId === j.job_id ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3.5" />}
+                        {resumingJobId === j.job_id ? 'Resuming…' : `Resume from p.${j.last_committed_page + 1}`}
+                      </Button>
+                    ) : (
+                      <Button
+                        size="sm"
+                        onClick={() =>
+                          navigate('/new', {
+                            state: {
+                              youtubeUrl:
+                                j.video_id && j.video_id !== 'unknown'
+                                  ? `https://www.youtube.com/watch?v=${j.video_id}`
+                                  : '',
+                            },
+                          })
+                        }
+                      >
+                        <Play className="size-3.5" />
+                        Retry
+                      </Button>
+                    ))}
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => void handleDeleteJob(j.job_id)}
+                    aria-label="Remove execution"
+                  >
+                    <Trash2 className="size-3.5" />
+                  </Button>
+                </div>
+              </Card>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Library */}
       <section className="mt-12">

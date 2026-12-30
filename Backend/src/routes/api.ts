@@ -6,6 +6,7 @@ import { z } from 'zod';
 import {
   appendLectureExport,
   deletePipelineJob,
+  findResumableJobByVideoId,
   getDbMode,
   getLectureById,
   getPipelineJobById,
@@ -201,54 +202,211 @@ apiRouter.post('/note-taker/run', requireAuth, async (req: AuthenticatedRequest,
   }
 });
 
+function extractYouTubeVideoId(url: string): string | null {
+  const m = url.trim().match(/(?:v=|youtu\.be\/|shorts\/|live\/|embed\/)([\w-]{11})/);
+  return m ? m[1] : null;
+}
+
+async function fetchYouTubeTitle(videoId: string): Promise<string | null> {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3000);
+    const res = await fetch(
+      `https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${videoId}`)}&format=json`,
+      { signal: controller.signal }
+    );
+    clearTimeout(timer);
+    if (!res.ok) return null;
+    const data = (await res.json()) as { title?: unknown };
+    return typeof data.title === 'string' && data.title.trim() ? data.title.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Unified single-call full pipeline API:
  *   POST /api/pipeline/run
- * Accepts one of:
- *   - { youtubeUrl, title?, course?, template_id?, exportPdf? }
- *   - { useSample: true, template_id?, exportPdf? }
- *   - { video_id, title, transcript, template_id?, exportPdf? }
- * Executes Transcript-Pipeline (if YouTube URL) -> Module 1 (Stages 0–7) -> Module 2 preview/PDF.
+ * Automatically checkpoints every committed page into `PipelineJob` (MongoDB / memory fallback)
+ * and auto-resumes from `last_committed_page` if a prior paused/failed job exists for the same video_id.
  */
 apiRouter.post('/pipeline/run', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const userId = req.user!.id;
+  const exportPdf = Boolean(req.body?.exportPdf);
+  const forceFresh = Boolean(req.body?.forceFresh);
+  const templateIdRaw = req.body?.template_id;
+
+  let activeJob: PipelineJobRecord | null = null;
+
   try {
-    const userId = req.user!.id;
-    const exportPdf = Boolean(req.body?.exportPdf);
-    const templateIdRaw = req.body?.template_id;
     const templateId = templateIdRaw ? TemplateIdSchema.parse(templateIdRaw) : undefined;
 
-    let lectureInput;
-    let transcriptSource: StoredLecture['transcript_source'] = 'uploaded_json';
-
+    // Identify video_id up front so we can resume without re-fetching YouTube or re-running Stage 0/1
+    let candidateVideoId: string | null = null;
     if (req.body?.useSample) {
-      lectureInput = LectureInputSchema.parse(SAMPLE_LECTURE_INPUT);
-      transcriptSource = 'sample';
+      candidateVideoId = SAMPLE_LECTURE_INPUT.video_id;
     } else if (typeof req.body?.youtubeUrl === 'string' && req.body.youtubeUrl.trim()) {
-      const transcript = await fetchTranscriptViaPython(req.body.youtubeUrl.trim(), {
-        model: req.body?.model,
-        forceFallback: Boolean(req.body?.forceFallback),
-      });
-      lectureInput = normalizeToLectureInput(
-        transcript,
-        req.body?.title,
-        req.body?.course
-      );
-      transcriptSource = transcript.source;
-    } else {
-      const parsed = LectureInputSchema.safeParse(req.body);
-      if (!parsed.success) {
-        res.status(400).json({
-          error: 'Provide youtubeUrl, useSample: true, or valid LectureInput JSON.',
-          details: parsed.error.issues,
-        });
-        return;
-      }
-      lectureInput = parsed.data;
+      candidateVideoId = extractYouTubeVideoId(req.body.youtubeUrl);
+    } else if (typeof req.body?.video_id === 'string' && req.body.video_id.trim()) {
+      candidateVideoId = req.body.video_id.trim();
     }
 
-    const result = await runNoteTakerPipeline(lectureInput, {
-      config: req.body?.config,
-    });
+    const resumableJob =
+      !forceFresh && candidateVideoId
+        ? await findResumableJobByVideoId(userId, candidateVideoId)
+        : null;
+
+    let result;
+    let transcriptSource: StoredLecture['transcript_source'] = 'uploaded_json';
+    let resumedFromPage = 0;
+
+    if (resumableJob) {
+      activeJob = resumableJob;
+      transcriptSource = resumableJob.transcript_source;
+      resumedFromPage = resumableJob.last_committed_page;
+      activeJob.status = 'running';
+      activeJob.last_error = null;
+      await savePipelineJob(activeJob);
+
+      const resumeState: PipelineCheckpointState = {
+        video_id: activeJob.video_id,
+        title: activeJob.title,
+        course: activeJob.course,
+        date: activeJob.date,
+        duration_seconds: activeJob.ingested_duration_seconds,
+        timestamp_confidence: activeJob.timestamp_confidence,
+        timestamp_warnings: activeJob.timestamp_warnings,
+        pages: activeJob.pages,
+        boundary_logs: activeJob.boundary_logs,
+        last_committed_page: activeJob.last_committed_page,
+        store: activeJob.store,
+        corrections: activeJob.corrections,
+        stripped_citations: activeJob.stripped_citations,
+        drift_reports: activeJob.drift_reports,
+        cost_summary: activeJob.cost_summary,
+        concept_counter: activeJob.concept_counter,
+      };
+
+      result = await runNoteTakerPipeline(null, {
+        config: req.body?.config,
+        strictCheckpoint: req.body?.strictCheckpoint !== false,
+        resumeFrom: resumeState,
+        onCheckpoint: async (state) => {
+          if (activeJob) await applyCheckpointToJob(activeJob, state);
+        },
+      });
+    } else {
+      let lectureInput;
+      if (req.body?.useSample) {
+        lectureInput = LectureInputSchema.parse(SAMPLE_LECTURE_INPUT);
+        transcriptSource = 'sample';
+      } else if (typeof req.body?.youtubeUrl === 'string' && req.body.youtubeUrl.trim()) {
+        const ytUrl = req.body.youtubeUrl.trim();
+        const ytId = candidateVideoId ?? extractYouTubeVideoId(ytUrl) ?? 'unknown';
+        const resolvedTitle =
+          (typeof req.body?.title === 'string' && req.body.title.trim()) ||
+          (await fetchYouTubeTitle(ytId)) ||
+          `Lecture (${ytId})`;
+
+        // Create & persist the job immediately with the YouTube video title so it appears
+        // in Recent Executions right away while the user can start another video.
+        const now = new Date().toISOString();
+        activeJob = {
+          job_id: `job_${crypto.randomBytes(6).toString('hex')}`,
+          userId,
+          video_id: ytId,
+          title: resolvedTitle,
+          course: (typeof req.body?.course === 'string' && req.body.course.trim()) || 'General Lecture',
+          date: now.slice(0, 10),
+          transcript_source: 'youtube_captions',
+          config_hash: computeConfigHash(req.body?.config),
+          status: 'running',
+          total_pages: 0,
+          last_committed_page: 0,
+          ingested_duration_seconds: 0,
+          timestamp_confidence: 'high',
+          timestamp_warnings: [],
+          pages: [],
+          boundary_logs: [],
+          store: { concepts: [], pageVectors: [], committedPages: [] },
+          corrections: [],
+          stripped_citations: [],
+          drift_reports: [],
+          cost_summary: [],
+          concept_counter: 0,
+          lecture_id: null,
+          last_error: null,
+          created_at: now,
+          updated_at: now,
+        };
+        await savePipelineJob(activeJob);
+
+        const transcript = await fetchTranscriptViaPython(ytUrl, {
+          model: req.body?.model,
+          forceFallback: Boolean(req.body?.forceFallback),
+        });
+        lectureInput = normalizeToLectureInput(
+          transcript,
+          resolvedTitle,
+          req.body?.course
+        );
+        transcriptSource = transcript.source;
+        activeJob.video_id = lectureInput.video_id;
+        activeJob.transcript_source = transcriptSource;
+        await savePipelineJob(activeJob);
+      } else {
+        const parsed = LectureInputSchema.safeParse(req.body);
+        if (!parsed.success) {
+          res.status(400).json({
+            error: 'Provide youtubeUrl, useSample: true, or valid LectureInput JSON.',
+            details: parsed.error.issues,
+          });
+          return;
+        }
+        lectureInput = parsed.data;
+      }
+
+      if (!activeJob) {
+        const now = new Date().toISOString();
+        activeJob = {
+          job_id: `job_${crypto.randomBytes(6).toString('hex')}`,
+          userId,
+          video_id: lectureInput.video_id,
+          title: lectureInput.title,
+          course: lectureInput.course || 'General Lecture',
+          date: lectureInput.date || now.slice(0, 10),
+          transcript_source: transcriptSource,
+          config_hash: computeConfigHash(req.body?.config),
+          status: 'running',
+          total_pages: 0,
+          last_committed_page: 0,
+          ingested_duration_seconds: 0,
+          timestamp_confidence: 'high',
+          timestamp_warnings: [],
+          pages: [],
+          boundary_logs: [],
+          store: { concepts: [], pageVectors: [], committedPages: [] },
+          corrections: [],
+          stripped_citations: [],
+          drift_reports: [],
+          cost_summary: [],
+          concept_counter: 0,
+          lecture_id: null,
+          last_error: null,
+          created_at: now,
+          updated_at: now,
+        };
+        await savePipelineJob(activeJob);
+      }
+
+      result = await runNoteTakerPipeline(lectureInput, {
+        config: req.body?.config,
+        strictCheckpoint: req.body?.strictCheckpoint !== false,
+        onCheckpoint: async (state) => {
+          if (activeJob) await applyCheckpointToJob(activeJob, state);
+        },
+      });
+    }
 
     const lecture: StoredLecture = {
       id: `lec_${crypto.randomBytes(6).toString('hex')}`,
@@ -261,9 +419,15 @@ apiRouter.post('/pipeline/run', requireAuth, async (req: AuthenticatedRequest, r
 
     const preview = previewRenderedLecture(lecture.render_document, templateId);
 
-    // Persist the notes before attempting the PDF, so a render failure (e.g. no Chrome,
-    // Layout QA rejection) never throws away a completed transcription + note-taking run.
+    // Persist the notes before attempting the PDF, so a render failure never throws away progress.
     await saveLecture(lecture);
+
+    if (activeJob) {
+      activeJob.status = 'completed';
+      activeJob.lecture_id = lecture.id;
+      activeJob.last_error = null;
+      await savePipelineJob(activeJob);
+    }
 
     let pdfExport = null;
     let exportError: string | null = null;
@@ -292,8 +456,23 @@ apiRouter.post('/pipeline/run', requireAuth, async (req: AuthenticatedRequest, r
       },
       export: pdfExport,
       export_error: exportError,
+      resumed_from_page: resumedFromPage,
+      job_id: activeJob?.job_id ?? null,
     });
   } catch (err) {
+    if (activeJob) {
+      const isRetryable = err instanceof RetryableLLMError;
+      activeJob.status = isRetryable ? 'paused' : 'failed';
+      activeJob.last_error = {
+        page: activeJob.last_committed_page + 1,
+        stage: isRetryable ? err.stage : 'pipeline',
+        code: isRetryable ? err.statusCode : undefined,
+        message: err instanceof Error ? err.message : String(err),
+        at: new Date().toISOString(),
+      };
+      await savePipelineJob(activeJob);
+    }
+
     if (err instanceof RenderValidationError) {
       res.status(400).json({ error: err.message, issues: err.issues });
       return;
@@ -304,6 +483,10 @@ apiRouter.post('/pipeline/run', requireAuth, async (req: AuthenticatedRequest, r
     }
     res.status(500).json({
       error: err instanceof Error ? err.message : 'Unified pipeline failed.',
+      job_id: activeJob?.job_id ?? null,
+      resumable: Boolean(activeJob && activeJob.pages.length > 0),
+      last_committed_page: activeJob?.last_committed_page ?? 0,
+      total_pages: activeJob?.total_pages ?? 0,
     });
   }
 });
