@@ -13,7 +13,7 @@ html, body {
   padding: 0;
   background: #ffffff;
   color: #1f2933;
-  font-family: "Georgia", "Cambria", "Times New Roman", serif;
+  font-family: "DM Sans", sans-serif;
   font-size: 10pt;
   line-height: 1.5;
   -webkit-print-color-adjust: exact;
@@ -36,7 +36,7 @@ html, body {
   justify-content: space-between;
   align-items: center;
   margin-bottom: 6px;
-  font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  font-family: "Oswald", sans-serif;
 }
 
 .course-pill {
@@ -60,17 +60,19 @@ html, body {
 
 .doc-title {
   margin: 4px 0 8px 0;
-  font-size: 20pt;
-  line-height: 1.2;
+  font-family: "Oswald", sans-serif;
+  font-size: 22pt;
+  line-height: 1.15;
   color: #102a43;
   font-weight: 700;
+  letter-spacing: 0.01em;
 }
 
 .doc-meta {
   display: flex;
   flex-wrap: wrap;
   gap: 16px;
-  font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  font-family: "Oswald", sans-serif;
   font-size: 8.5pt;
   color: #52606d;
 }
@@ -82,7 +84,7 @@ html, body {
   border-radius: 4px;
   padding: 10px 14px;
   margin-bottom: 16px;
-  font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  font-family: "Oswald", sans-serif;
   break-inside: avoid;
 }
 
@@ -129,7 +131,7 @@ html, body {
   grid-template-columns: 24% 76%;
   background: #f0f4f8;
   border-bottom: 1.5px solid #9fb3c8;
-  font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  font-family: "Oswald", sans-serif;
   font-size: 7.5pt;
   font-weight: 700;
   text-transform: uppercase;
@@ -157,7 +159,7 @@ html, body {
   padding: 12px 10px;
   border-right: 1.5px solid #9fb3c8;
   background: #fafbfc;
-  font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  font-family: "Oswald", sans-serif;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -173,8 +175,8 @@ html, body {
   margin: 0 0 6px 0;
   font-size: 11.5pt;
   color: #102a43;
-  font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
-  font-weight: 700;
+  font-family: "Poppins", sans-serif;
+  font-weight: 600;
   line-height: 1.25;
   break-after: avoid;
 }
@@ -268,7 +270,7 @@ html, body {
   border: 1px solid #cbd5e1;
   border-radius: 4px;
   padding: 8px 10px;
-  font-family: "Consolas", "Courier New", monospace;
+  font-family: "DM Sans", sans-serif;
   font-size: 8.5pt;
   white-space: pre-wrap;
   word-break: break-word;
@@ -277,7 +279,7 @@ html, body {
 }
 
 .section-body code {
-  font-family: "Consolas", "Courier New", monospace;
+  font-family: "DM Sans", sans-serif;
   font-size: 8.8pt;
   background: #f1f5f9;
   padding: 1px 4px;
@@ -309,7 +311,7 @@ html, body {
 
 .section-body th {
   background: #e2e8f0;
-  font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  font-family: "Oswald", sans-serif;
 }
 
 .section-body img {
@@ -326,8 +328,8 @@ html, body {
 
 .glossary-title {
   margin: 0 0 10px 0;
-  font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
-  font-size: 12pt;
+  font-family: "Oswald", sans-serif;
+  font-size: 13pt;
   color: #102a43;
   text-transform: uppercase;
   letter-spacing: 0.05em;
@@ -353,11 +355,13 @@ html, body {
   justify-content: space-between;
   align-items: baseline;
   margin-bottom: 4px;
-  font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  font-family: "Oswald", sans-serif;
 }
 
 .glossary-card h3 {
   margin: 0;
+  font-family: "Poppins", sans-serif;
+  font-weight: 600;
   font-size: 9.2pt;
   color: #102a43;
 }
@@ -391,7 +395,7 @@ html, body {
   border-top: 1px solid #d9e2ec;
   display: flex;
   justify-content: space-between;
-  font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  font-family: "Oswald", sans-serif;
   font-size: 7.5pt;
   color: #7b8794;
 }

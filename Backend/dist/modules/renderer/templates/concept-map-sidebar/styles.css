@@ -13,7 +13,7 @@ html, body {
   padding: 0;
   background: #ffffff;
   color: #1e1b4b;
-  font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  font-family: "DM Sans", sans-serif;
   font-size: 9.2pt;
   line-height: 1.45;
   -webkit-print-color-adjust: exact;
@@ -43,8 +43,9 @@ html, body {
 .course-tag {
   background: #4338ca;
   color: #eef2ff;
-  font-size: 7.2pt;
-  font-weight: 700;
+  font-family: "Oswald", sans-serif;
+  font-size: 7.5pt;
+  font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   padding: 2px 8px;
@@ -52,7 +53,8 @@ html, body {
 }
 
 .mode-tag {
-  font-size: 7.2pt;
+  font-family: "Oswald", sans-serif;
+  font-size: 7.5pt;
   color: #c7d2fe;
   text-transform: uppercase;
   letter-spacing: 0.06em;
@@ -60,9 +62,11 @@ html, body {
 
 .doc-title {
   margin: 0 0 6px 0;
-  font-size: 18pt;
-  line-height: 1.2;
+  font-family: "Oswald", sans-serif;
+  font-size: 20pt;
+  line-height: 1.15;
   color: #ffffff;
+  letter-spacing: 0.01em;
 }
 
 .doc-meta {
@@ -96,7 +100,8 @@ html, body {
 
 .sidebar-title {
   margin: 0 0 8px 0;
-  font-size: 8.5pt;
+  font-family: "Oswald", sans-serif;
+  font-size: 9pt;
   text-transform: uppercase;
   letter-spacing: 0.08em;
   color: #4c1d95;
@@ -129,6 +134,8 @@ html, body {
 
 .concept-card h3 {
   margin: 0;
+  font-family: "Poppins", sans-serif;
+  font-weight: 600;
   font-size: 8.2pt;
   color: #2e1065;
   line-height: 1.25;
@@ -166,8 +173,9 @@ html, body {
 }
 
 .toc-label {
-  font-size: 7pt;
-  font-weight: 700;
+  font-family: "Oswald", sans-serif;
+  font-size: 7.5pt;
+  font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.08em;
   color: #475569;
@@ -213,10 +221,11 @@ html, body {
 }
 
 .ref-pill {
-  font-size: 6.8pt;
-  font-weight: 700;
+  font-family: "Oswald", sans-serif;
+  font-size: 7pt;
+  font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.06em;
   padding: 1.5px 6px;
   border-radius: 3px;
 }
@@ -247,8 +256,9 @@ html, body {
 
 .section-heading {
   margin: 0 0 5px 0;
+  font-family: "Poppins", sans-serif;
   font-size: 10.6pt;
-  font-weight: 700;
+  font-weight: 600;
   color: #1e1b4b;
   break-after: avoid;
 }
@@ -271,7 +281,7 @@ html, body {
   border: 1px solid #cbd5e1;
   border-radius: 4px;
   padding: 7px 9px;
-  font-family: "Consolas", "Courier New", monospace;
+  font-family: "DM Sans", sans-serif;
   font-size: 7.9pt;
   white-space: pre-wrap;
   word-break: break-word;
@@ -280,7 +290,7 @@ html, body {
 }
 
 .section-body code {
-  font-family: "Consolas", "Courier New", monospace;
+  font-family: "DM Sans", sans-serif;
   font-size: 8.2pt;
   background: #eef2ff;
   padding: 1px 3px;
