@@ -114,6 +114,18 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  checkCaptions: (url: string) =>
+    requestJson<{
+      has_captions: boolean;
+      video_id: string;
+      language?: string;
+      segment_count?: number;
+      duration_seconds?: number;
+      reason?: string;
+    }>('/api/transcripts/check', {
+      method: 'POST',
+      body: JSON.stringify({ url }),
+    }),
   ingestYouTube: (body: { url: string; title?: string; course?: string; model?: string }) =>
     requestJson<StoredLecture>('/api/transcripts/youtube', {
       method: 'POST',

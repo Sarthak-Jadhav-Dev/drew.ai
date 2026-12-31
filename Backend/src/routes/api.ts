@@ -35,6 +35,7 @@ import {
   runStageASelectTemplate,
 } from '../modules/renderer/index.js';
 import {
+  checkCaptionsViaPython,
   fetchTranscriptViaPython,
   normalizeToLectureInput,
 } from '../services/transcriptClient.js';
@@ -120,6 +121,25 @@ const TranscribeBodySchema = z.object({
   model: z.string().optional(),
   forceFallback: z.boolean().optional(),
   runNoteTaker: z.boolean().optional().default(true),
+});
+
+/**
+ * Fast caption check before running the full pipeline (avoids silent audio download).
+ */
+apiRouter.post('/transcripts/check', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const parsed = z.object({ url: z.string().url('A valid YouTube URL is required.') }).safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'A valid YouTube URL is required.' });
+    return;
+  }
+  try {
+    const result = await checkCaptionsViaPython(parsed.data.url);
+    res.json(result);
+  } catch (err) {
+    res.status(502).json({
+      error: err instanceof Error ? err.message : 'Caption check failed.',
+    });
+  }
 });
 
 /**

@@ -151,6 +151,7 @@ export interface StoredLecture {
 
 export interface LectureSummary {
   id: string;
+  video_id?: string;
   title: string;
   course: string;
   date: string;

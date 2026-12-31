@@ -7,7 +7,7 @@ import { appendLectureExport, deletePipelineJob, findResumableJobByVideoId, getD
 import { requireAuth } from '../middleware/auth.js';
 import { LectureInputSchema, RetryableLLMError, runNoteTakerPipeline, } from '../modules/note-taker/index.js';
 import { LayoutQAError, RenderValidationError, TEMPLATE_LIBRARY, TemplateIdSchema, listExportsForLecture, previewRenderedLecture, renderLectureToPdf, runStageASelectTemplate, } from '../modules/renderer/index.js';
-import { fetchTranscriptViaPython, normalizeToLectureInput, } from '../services/transcriptClient.js';
+import { checkCaptionsViaPython, fetchTranscriptViaPython, normalizeToLectureInput, } from '../services/transcriptClient.js';
 import { summary, track } from '../utils/stageTimer.js';
 export const apiRouter = Router();
 const EXPORTS_DIR = () => path.resolve(process.env.EXPORTS_DIR?.trim() || './exports');
@@ -79,6 +79,25 @@ const TranscribeBodySchema = z.object({
     model: z.string().optional(),
     forceFallback: z.boolean().optional(),
     runNoteTaker: z.boolean().optional().default(true),
+});
+/**
+ * Fast caption check before running the full pipeline (avoids silent audio download).
+ */
+apiRouter.post('/transcripts/check', requireAuth, async (req, res) => {
+    const parsed = z.object({ url: z.string().url('A valid YouTube URL is required.') }).safeParse(req.body);
+    if (!parsed.success) {
+        res.status(400).json({ error: 'A valid YouTube URL is required.' });
+        return;
+    }
+    try {
+        const result = await checkCaptionsViaPython(parsed.data.url);
+        res.json(result);
+    }
+    catch (err) {
+        res.status(502).json({
+            error: err instanceof Error ? err.message : 'Caption check failed.',
+        });
+    }
 });
 /**
  * Step 1 (Transcript-PRD via Python) -> optionally immediately run Module 1 Note-Taker.
