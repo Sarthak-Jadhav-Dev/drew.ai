@@ -1,4 +1,5 @@
 import { type ConceptIndexEntry, type CorrectionCandidate, type DriftFinding, type LecturePage, type PageNote, type RetrievalContext, type StageCostLog } from './types.js';
+import { type ConceptHintItem, type ConflictResolution, type DiagramDetail, type FlaggedConflict, type WorkerConceptBlock } from './workerTypes.js';
 /**
  * Thrown on transient upstream LLM failures (429, 5xx, timeouts) when `strictCheckpoint` is enabled,
  * so the orchestrator can persist the per-page checkpoint and pause instead of silently degrading.
@@ -44,6 +45,17 @@ export interface CheckpointAuditInput {
     rawTranscriptSpan: string;
     accumulatedNotesMarkdown: string;
 }
+export interface WorkerNoteCallInput {
+    page_number: number;
+    transcript_segment: string;
+    bridge_context: string;
+    concept_index_hits: ConceptHintItem[];
+    correction_hints: CorrectionCandidate[];
+}
+export interface DiagramSpecialistInput {
+    transcript_segment: string;
+    hint: string;
+}
 export interface LLMProvider {
     readonly mode: 'openrouter_free' | 'openrouter' | 'deterministic_local';
     embed(text: string, stage: string): Promise<number[]>;
@@ -51,9 +63,17 @@ export interface LLMProvider {
     synthesizePage(input: SynthesisInput): Promise<PageNote>;
     verifyCitation(input: CitationVerificationInput): Promise<CitationVerificationOutput>;
     auditCheckpoint(input: CheckpointAuditInput): Promise<DriftFinding[]>;
+    runWorkerNoteCall(input: WorkerNoteCallInput): Promise<WorkerConceptBlock[]>;
+    runDiagramSpecialist?(input: DiagramSpecialistInput): Promise<DiagramDetail | null>;
+    resolveConflictsBatch?(conflicts: FlaggedConflict[]): Promise<ConflictResolution[]>;
     getCostLogs(): StageCostLog[];
     getTotalCalls(): number;
 }
+/**
+ * Defensively normalize worker LLM JSON responses (accepts top-level array, `{ blocks: [...] }`,
+ * `{ concepts: [...] }`, `{ notes: [...] }`, or single block object).
+ */
+export declare function normalizeWorkerBlocksResponse(raw: unknown, fallbackPageNumber: number): WorkerConceptBlock[] | null;
 export declare const STAGE4_SYSTEM_PROMPT = "You are a fast, diligent student transcribing and organizing a lecture in real time \u2014 NOT a summarizer.\n\nHard rules:\n- Preserve definitions and formulas near-verbatim.\n- Preserve worked examples step by step (never collapse to \"an example was given\").\n- Preserve instructor emphasis and asides (\"this will be on the exam\", repeated points, distinctive phrasing).\n- You may compress only filler (\"um\", \"uh\", \"like\"), false starts, pure repetition, and administrative chatter.\n- For every content unit, decide using Stage 2 correction hints and Stage 3 context:\n  - \"new_topic\" -> open a fresh heading\n  - \"continuation\" -> append to the current open section\n  - \"elaboration\" -> write the note AND link to an explicit concept_id (never vague \"as mentioned earlier\")\n  - \"correction\" -> propose a supersession referencing an explicit concept_id or page_number with reason\n- Output strictly valid JSON (no markdown fences) matching this exact schema:\n{\"page_number\":1,\"timestamp_range\":[0,60],\"headings\":[{\"heading\":\"Short Title\",\"type\":\"new_topic|continuation|elaboration|correction\",\"section_kind\":\"definition|example|aside|correction|continuation\",\"callout\":null,\"content_markdown\":\"Markdown notes\",\"citation_ts\":\"00:00\",\"links\":[{\"concept_id\":\"c_0001\",\"relation\":\"elaborates|references|supersedes|builds_on\",\"citation_ts\":\"00:00\"}],\"supersedes\":null}],\"proposed_concepts\":[{\"title\":\"Term\",\"description\":\"Definition\",\"keywords\":[\"kw\"],\"tags\":[\"definition\"],\"importance\":0.8}]}";
 /**
  * Defensively normalize free-model LLM JSON responses into our exact PageNote shape
@@ -73,6 +93,9 @@ export declare class DeterministicLocalProvider implements LLMProvider {
     synthesizePage(input: SynthesisInput): Promise<PageNote>;
     verifyCitation(input: CitationVerificationInput): Promise<CitationVerificationOutput>;
     auditCheckpoint(input: CheckpointAuditInput): Promise<DriftFinding[]>;
+    runWorkerNoteCall(input: WorkerNoteCallInput): Promise<WorkerConceptBlock[]>;
+    runDiagramSpecialist(input: DiagramSpecialistInput): Promise<DiagramDetail | null>;
+    resolveConflictsBatch(conflicts: FlaggedConflict[]): Promise<ConflictResolution[]>;
     getCostLogs(): StageCostLog[];
     getTotalCalls(): number;
 }
@@ -109,6 +132,9 @@ export declare class OpenRouterProvider implements LLMProvider {
     synthesizePage(input: SynthesisInput): Promise<PageNote>;
     verifyCitation(input: CitationVerificationInput): Promise<CitationVerificationOutput>;
     auditCheckpoint(input: CheckpointAuditInput): Promise<DriftFinding[]>;
+    runWorkerNoteCall(input: WorkerNoteCallInput): Promise<WorkerConceptBlock[]>;
+    runDiagramSpecialist(input: DiagramSpecialistInput): Promise<DiagramDetail | null>;
+    resolveConflictsBatch(conflicts: FlaggedConflict[]): Promise<ConflictResolution[]>;
     getCostLogs(): StageCostLog[];
     getTotalCalls(): number;
 }

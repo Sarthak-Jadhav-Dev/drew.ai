@@ -325,6 +325,8 @@ export interface NoteTakerConfig {
   citationAutoAcceptThreshold: number;
   citationAutoRejectThreshold: number;
   checkpointEveryPages: number;
+  workerConcurrency: number;
+  driftOverlapThreshold: number;
   maxLlmCalls: number;
   maxVerificationRetries: number;
   correctionCues: string[];
@@ -356,6 +358,8 @@ export const DEFAULT_NOTE_TAKER_CONFIG: NoteTakerConfig = {
   citationAutoAcceptThreshold: 0.65,
   citationAutoRejectThreshold: 0.12,
   checkpointEveryPages: 6,
+  workerConcurrency: 6,
+  driftOverlapThreshold: 0.25,
   maxLlmCalls: 150,
   maxVerificationRetries: 2,
   correctionCues: DEFAULT_CORRECTION_CUES,

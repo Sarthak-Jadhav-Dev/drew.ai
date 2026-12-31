@@ -1,13 +1,18 @@
 import { compileRenderDocument } from './exportCompiler.js';
-import { createLLMProvider, type LLMProvider } from './llmProvider.js';
+import {
+  DeterministicLocalProvider,
+  RetryableLLMError,
+  createLLMProvider,
+  formatPreviousPageSummary,
+  normalizeWorkerBlocksResponse,
+  type LLMProvider,
+} from './llmProvider.js';
+import { track } from '../../utils/stageTimer.js';
+import { runBatchContextPrep } from './stages/batchContextPrep.js';
+import { runParallelMapWorkers } from './stages/parallelMapWorkers.js';
 import { runStage0Ingest } from './stages/stage0Ingest.js';
 import { runStage1Segmentation } from './stages/stage1Segment.js';
-import { runStage2CorrectionPreScan } from './stages/stage2CorrectionScan.js';
-import { runStage3Retrieve, type DualMemoryStore } from './stages/stage3Retrieve.js';
-import { runStage4Synthesize } from './stages/stage4Synthesize.js';
-import { runStage5VerifyCitations } from './stages/stage5VerifyCitations.js';
-import { runStage6Commit } from './stages/stage6Commit.js';
-import { runStage7Checkpoint } from './stages/stage7Checkpoint.js';
+import { runStructuredReduce } from './stages/structuredReduce.js';
 import {
   DEFAULT_NOTE_TAKER_CONFIG,
   LectureInputSchema,
@@ -22,6 +27,8 @@ import {
   type StrippedCitationLog,
   type TimestampConfidence,
 } from './types.js';
+import type { WorkerPageOutput } from './workerTypes.js';
+import type { DualMemoryStore } from './stages/stage3Retrieve.js';
 
 export interface PipelineCheckpointState {
   video_id: string;
@@ -40,6 +47,7 @@ export interface PipelineCheckpointState {
   drift_reports: DriftReport[];
   cost_summary: StageCostLog[];
   concept_counter: number;
+  worker_outputs?: WorkerPageOutput[];
 }
 
 export interface RunNoteTakerOptions {
@@ -51,9 +59,18 @@ export interface RunNoteTakerOptions {
 }
 
 /**
- * Module 1 Orchestrator: Incremental, Context-Aware Lecture Note-Taker (Stages 0–7).
- * Supports per-page checkpointing and resuming from a saved `PipelineCheckpointState`.
- * Emits both full audit state AND the decoupled Module 2 Render Document.
+ * Token-Optimized Module 1 Orchestrator:
+ *   1. Stage 0 Ingest + Stage 1 Segmentation (100% zero-LLM)
+ *   2. Checkpoint: pages committed
+ *   3. Batch Context Prep (zero-LLM, all pages at once)
+ *   4. Parallel Map Workers (bounded concurrency, Notes-Prompt.txt verbatim)
+ *      + Conditional Diagram Specialist (flagged pages only)
+ *      + Streaming per-page checkpoint as each worker lands
+ *   5. Structured Reduce — one programmatic pass (zero-LLM merge, dedupe, supersede)
+ *      + Conditional Batched Conflict Resolver (one call for all conflicts)
+ *   6. Drift Audit — Lite (zero-LLM embedding overlap)
+ *      + Conditional Drift Escalation (low-overlap spans only)
+ *   7. Export Compiler -> strict RenderDocument JSON (zero-LLM)
  */
 export async function runNoteTakerPipeline(
   rawInput: LectureInput | null,
@@ -71,6 +88,9 @@ export async function runNoteTakerPipeline(
       strictCheckpoint: Boolean(options.strictCheckpoint),
     });
 
+  // Zero-LLM local provider used exclusively for Stage 1 segmentation/cohesion
+  const localSegProvider = new DeterministicLocalProvider(baseConfig.maxLlmCalls);
+
   let videoId: string;
   let title: string;
   let course: string;
@@ -83,7 +103,6 @@ export async function runNoteTakerPipeline(
   let config: NoteTakerConfig = baseConfig;
 
   if (resume) {
-    // Resuming from Stage 1+ checkpoint: never re-ingest or re-segment
     videoId = resume.video_id;
     title = resume.title;
     course = resume.course;
@@ -99,8 +118,8 @@ export async function runNoteTakerPipeline(
     }
     const input = LectureInputSchema.parse(rawInput);
 
-    // Stage 0 — Ingest & sentence normalization
-    const ingested = runStage0Ingest(input);
+    // 1. Ingest (zero LLM)
+    const ingested = await track('stage0_ingest', () => runStage0Ingest(input));
 
     // Adaptive page sizing for long lectures (> 60 min) unless explicitly overridden
     if (
@@ -110,13 +129,15 @@ export async function runNoteTakerPipeline(
     ) {
       config = {
         ...baseConfig,
-        targetCeilingSeconds: 600, // 10 min
-        hardCeilingSeconds: 720, // 12 min
+        targetCeilingSeconds: 600,
+        hardCeilingSeconds: 720,
       };
     }
 
-    // Stage 1 — Dynamic Segmentation ("Pages")
-    const seg = await runStage1Segmentation(ingested, provider, config);
+    // 2. Segmentation into pages (zero LLM)
+    const seg = await track('stage1_segmentation', () =>
+      runStage1Segmentation(ingested, localSegProvider, config)
+    );
     videoId = ingested.video_id;
     title = ingested.title;
     course = ingested.course || 'General Lecture';
@@ -128,30 +149,24 @@ export async function runNoteTakerPipeline(
     boundaryLogs = seg.boundaryLogs;
   }
 
-  const store: DualMemoryStore = resume
-    ? {
-        concepts: structuredClone(resume.store.concepts),
-        pageVectors: structuredClone(resume.store.pageVectors),
-        committedPages: structuredClone(resume.store.committedPages),
-      }
-    : {
-        concepts: [],
-        pageVectors: [],
-        committedPages: [],
-      };
-  const corrections: CorrectionRecord[] = resume ? structuredClone(resume.corrections) : [];
-  const strippedCitations: StrippedCitationLog[] = resume
-    ? structuredClone(resume.stripped_citations)
-    : [];
-  const driftReports: DriftReport[] = resume ? structuredClone(resume.drift_reports) : [];
+  // Restore any already-completed parallel worker outputs from checkpoint
+  const existingOutputs = new Map<number, WorkerPageOutput>();
+  if (resume?.worker_outputs && resume.worker_outputs.length > 0) {
+    for (const wo of resume.worker_outputs) {
+      existingOutputs.set(wo.page_number, wo);
+    }
+  }
 
-  let conceptCounter = resume ? resume.concept_counter : 0;
-  const nextConceptId = () => {
-    conceptCounter += 1;
-    return `c_${String(conceptCounter).padStart(4, '0')}`;
-  };
-
-  const buildSnapshot = (lastCommittedPage: number): PipelineCheckpointState => ({
+  const buildSnapshot = (
+    completedCount: number,
+    reduced?: {
+      concepts: NoteTakerResult['concepts'];
+      pageNotes: NoteTakerResult['page_notes'];
+      corrections: CorrectionRecord[];
+      strippedCitations: StrippedCitationLog[];
+      driftReports: DriftReport[];
+    }
+  ): PipelineCheckpointState => ({
     video_id: videoId,
     title,
     course,
@@ -161,95 +176,69 @@ export async function runNoteTakerPipeline(
     timestamp_warnings: timestampWarnings,
     pages,
     boundary_logs: boundaryLogs,
-    last_committed_page: lastCommittedPage,
+    last_committed_page: completedCount,
     store: {
-      concepts: structuredClone(store.concepts),
-      pageVectors: structuredClone(store.pageVectors),
-      committedPages: structuredClone(store.committedPages),
+      concepts: reduced ? structuredClone(reduced.concepts) : [],
+      pageVectors: [],
+      committedPages: reduced ? structuredClone(reduced.pageNotes) : [],
     },
-    corrections: structuredClone(corrections),
-    stripped_citations: structuredClone(strippedCitations),
-    drift_reports: structuredClone(driftReports),
+    corrections: reduced ? structuredClone(reduced.corrections) : [],
+    stripped_citations: reduced ? structuredClone(reduced.strippedCitations) : [],
+    drift_reports: reduced ? structuredClone(reduced.driftReports) : [],
     cost_summary: provider.getCostLogs(),
-    concept_counter: conceptCounter,
+    concept_counter: reduced ? reduced.concepts.length : 0,
+    worker_outputs: [...existingOutputs.values()].sort((a, b) => a.page_number - b.page_number),
   });
 
-  const startIndex = resume ? resume.last_committed_page : 0;
-
-  // Save initial post-Stage-1 checkpoint on fresh runs
+  // Save initial post-Stage-1 checkpoint (pages committed, storage only)
   if (!resume && options.onCheckpoint) {
     await options.onCheckpoint(buildSnapshot(0));
   }
 
-  for (let i = startIndex; i < pages.length; i++) {
-    const page = pages[i];
+  // 3. Batch Context Prep (zero LLM — all pages at once before any worker spawns)
+  const preparedContexts = await track('batch_context_prep', () =>
+    runBatchContextPrep(pages, config)
+  );
 
-    // Stage 2 — Correction Pre-Scan
-    const correctionCandidates = runStage2CorrectionPreScan(page, config);
-
-    // Stage 3 — Context Retrieval (dual-store + sliding window)
-    const retrievalContext = await runStage3Retrieve(page, store, provider, config);
-
-    // Stage 4 — Incremental Synthesis
-    const draftNote = await runStage4Synthesize(
-      page,
-      correctionCandidates,
-      retrievalContext,
-      store,
-      provider
-    );
-
-    // Stage 5 — Citation Grounding Verification
-    const { verifiedNote, strippedCitations: pageStripped } =
-      await runStage5VerifyCitations(draftNote, store, provider, config);
-    strippedCitations.push(...pageStripped);
-
-    // Stage 6 — Memory Update (Atomic Commit)
-    await runStage6Commit(verifiedNote, store, corrections, provider, nextConceptId);
-
-    // Stage 7 — Periodic Hierarchical Checkpoint (every N pages)
-    if ((i + 1) % config.checkpointEveryPages === 0) {
-      const spanStart = Math.max(0, i + 1 - config.checkpointEveryPages);
-      const report = await runStage7Checkpoint(
-        pages.slice(spanStart, i + 1),
-        store.committedPages.slice(spanStart, i + 1),
-        corrections,
-        provider
-      );
-      driftReports.push(report);
-    }
-
-    // Persist atomic per-page checkpoint so mid-run failures can resume from i + 1
-    if (options.onCheckpoint) {
-      await options.onCheckpoint(buildSnapshot(i + 1));
-    }
-  }
-
-  // Run final checkpoint if lecture had pages not covered by the periodic interval
-  if (pages.length > 0 && pages.length % config.checkpointEveryPages !== 0) {
-    const alreadyCovered =
-      Math.floor(pages.length / config.checkpointEveryPages) * config.checkpointEveryPages;
-    const report = await runStage7Checkpoint(
-      pages.slice(alreadyCovered),
-      store.committedPages.slice(alreadyCovered),
-      corrections,
-      provider
-    );
-    driftReports.push(report);
-  }
-
-  // Export Compiler -> strict Module 2 Render Document contract
-  const renderDocument = compileRenderDocument({
-    title,
-    course,
-    date,
-    duration_seconds: durationSeconds,
-    timestamp_confidence: timestampConfidence,
-    page_notes: store.committedPages,
-    concepts: store.concepts,
-    corrections,
-    drift_reports: driftReports,
+  // 4. Parallel Map Workers (+ conditional diagram specialist + streaming checkpoints)
+  const workerOutputs = await runParallelMapWorkers({
+    pages,
+    contexts: preparedContexts,
+    provider,
+    config,
+    existingOutputs,
+    onPageComplete: async (output, completedCount) => {
+      existingOutputs.set(output.page_number, output);
+      if (options.onCheckpoint) {
+        await options.onCheckpoint(buildSnapshot(completedCount));
+      }
+    },
   });
+
+  // 5. Structured Reduce (zero-LLM merge) + conditional Conflict Resolver + Drift Audit Lite/Escalation
+  const reduced = await track('structured_reduce', () =>
+    runStructuredReduce({
+      pages,
+      workerOutputs,
+      provider,
+      config,
+    })
+  );
+
+  // 6. Export Compiler -> strict Module 2 RenderDocument JSON (zero LLM)
+  const renderDocument = await track('merge_export_compiler', () =>
+    compileRenderDocument({
+      title,
+      course,
+      date,
+      duration_seconds: durationSeconds,
+      timestamp_confidence: timestampConfidence,
+      page_notes: reduced.page_notes,
+      concepts: reduced.concepts,
+      corrections: reduced.corrections,
+      drift_reports: reduced.drift_reports,
+    })
+  );
 
   const byStage = provider.getCostLogs();
   const totalCost = Number(
@@ -267,11 +256,11 @@ export async function runNoteTakerPipeline(
     provider_mode: provider.mode,
     pages,
     boundary_logs: boundaryLogs,
-    page_notes: store.committedPages,
-    concepts: store.concepts,
-    corrections,
-    stripped_citations: strippedCitations,
-    drift_reports: driftReports,
+    page_notes: reduced.page_notes,
+    concepts: reduced.concepts,
+    corrections: reduced.corrections,
+    stripped_citations: reduced.stripped_citations,
+    drift_reports: reduced.drift_reports,
     cost_summary: {
       total_llm_calls: provider.getTotalCalls(),
       max_llm_calls: config.maxLlmCalls,
@@ -283,8 +272,12 @@ export async function runNoteTakerPipeline(
 }
 
 export * from './types.js';
-export { RetryableLLMError, formatPreviousPageSummary } from './llmProvider.js';
+export * from './workerTypes.js';
+export { RetryableLLMError, formatPreviousPageSummary, normalizeWorkerBlocksResponse };
 export { compileRenderDocument } from './exportCompiler.js';
+export { runBatchContextPrep } from './stages/batchContextPrep.js';
+export { runParallelMapWorkers } from './stages/parallelMapWorkers.js';
+export { runStructuredReduce } from './stages/structuredReduce.js';
 export { runStage0Ingest } from './stages/stage0Ingest.js';
 export { runStage1Segmentation } from './stages/stage1Segment.js';
 export { runStage2CorrectionPreScan } from './stages/stage2CorrectionScan.js';

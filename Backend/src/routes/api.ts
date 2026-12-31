@@ -38,6 +38,7 @@ import {
   fetchTranscriptViaPython,
   normalizeToLectureInput,
 } from '../services/transcriptClient.js';
+import { summary, track } from '../utils/stageTimer.js';
 
 export const apiRouter = Router();
 
@@ -285,6 +286,7 @@ apiRouter.post('/pipeline/run', requireAuth, async (req: AuthenticatedRequest, r
         drift_reports: activeJob.drift_reports,
         cost_summary: activeJob.cost_summary,
         concept_counter: activeJob.concept_counter,
+        worker_outputs: activeJob.worker_outputs ?? [],
       };
 
       result = await runNoteTakerPipeline(null, {
@@ -341,10 +343,12 @@ apiRouter.post('/pipeline/run', requireAuth, async (req: AuthenticatedRequest, r
         };
         await savePipelineJob(activeJob);
 
-        const transcript = await fetchTranscriptViaPython(ytUrl, {
-          model: req.body?.model,
-          forceFallback: Boolean(req.body?.forceFallback),
-        });
+        const transcript = await track('transcript_extraction', () =>
+          fetchTranscriptViaPython(ytUrl, {
+            model: req.body?.model,
+            forceFallback: Boolean(req.body?.forceFallback),
+          })
+        );
         lectureInput = normalizeToLectureInput(
           transcript,
           resolvedTitle,
@@ -433,10 +437,12 @@ apiRouter.post('/pipeline/run', requireAuth, async (req: AuthenticatedRequest, r
     let exportError: string | null = null;
     if (exportPdf) {
       try {
-        const record = await renderLectureToPdf(lecture.render_document, {
-          templateId: preview.selection.template_id,
-          exportsDir: EXPORTS_DIR(),
-        });
+        const record = await track('pdf_rendering', () =>
+          renderLectureToPdf(lecture.render_document, {
+            templateId: preview.selection.template_id,
+            exportsDir: EXPORTS_DIR(),
+          })
+        );
         await appendLectureExport(lecture.id, userId, record);
         lecture.exports.unshift(record);
         pdfExport = {
@@ -488,6 +494,8 @@ apiRouter.post('/pipeline/run', requireAuth, async (req: AuthenticatedRequest, r
       last_committed_page: activeJob?.last_committed_page ?? 0,
       total_pages: activeJob?.total_pages ?? 0,
     });
+  } finally {
+    summary();
   }
 });
 
@@ -654,6 +662,7 @@ async function applyCheckpointToJob(
   job.drift_reports = state.drift_reports;
   job.cost_summary = state.cost_summary;
   job.concept_counter = state.concept_counter;
+  job.worker_outputs = state.worker_outputs ?? [];
   job.status = 'running';
   return savePipelineJob(job);
 }
@@ -819,6 +828,7 @@ apiRouter.post('/pipeline/jobs/:jobId/resume', requireAuth, async (req: Authenti
     drift_reports: job.drift_reports,
     cost_summary: job.cost_summary,
     concept_counter: job.concept_counter,
+    worker_outputs: job.worker_outputs ?? [],
   };
 
   try {

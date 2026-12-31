@@ -772,6 +772,8 @@ export interface NoteTakerConfig {
     citationAutoAcceptThreshold: number;
     citationAutoRejectThreshold: number;
     checkpointEveryPages: number;
+    workerConcurrency: number;
+    driftOverlapThreshold: number;
     maxLlmCalls: number;
     maxVerificationRetries: number;
     correctionCues: string[];

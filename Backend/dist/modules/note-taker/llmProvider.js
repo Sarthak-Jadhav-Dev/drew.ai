@@ -1,4 +1,6 @@
 import { PageNoteSchema, } from './types.js';
+import { CONFLICT_RESOLVER_SYSTEM_PROMPT, DIAGRAM_SPECIALIST_SYSTEM_PROMPT, NOTES_WORKER_SYSTEM_PROMPT, } from './prompts/notesWorkerPrompt.js';
+import { WorkerConceptBlockSchema, } from './workerTypes.js';
 import { computeDeterministicEmbedding, extractKeywords, formatTimestamp, normalizeTranscriptForPrompt, stripFillerWords, tokenOverlapRatio, } from './utils.js';
 /**
  * Thrown on transient upstream LLM failures (429, 5xx, timeouts) when `strictCheckpoint` is enabled,
@@ -39,6 +41,83 @@ export function formatPreviousPageSummary(note) {
         lines.push(`Recent notes:\n${tailExcerpt}`);
     }
     return lines.join('\n');
+}
+/**
+ * Defensively normalize worker LLM JSON responses (accepts top-level array, `{ blocks: [...] }`,
+ * `{ concepts: [...] }`, `{ notes: [...] }`, or single block object).
+ */
+export function normalizeWorkerBlocksResponse(raw, fallbackPageNumber) {
+    let list = null;
+    if (Array.isArray(raw)) {
+        list = raw;
+    }
+    else if (raw && typeof raw === 'object') {
+        const obj = raw;
+        if (Array.isArray(obj.blocks))
+            list = obj.blocks;
+        else if (Array.isArray(obj.concepts))
+            list = obj.concepts;
+        else if (Array.isArray(obj.items))
+            list = obj.items;
+        else if (Array.isArray(obj.headings))
+            list = obj.headings;
+        else if (Array.isArray(obj.sections))
+            list = obj.sections;
+        else if (obj.topic || obj.cue || Array.isArray(obj.notes))
+            list = [obj];
+    }
+    if (!list || list.length === 0)
+        return null;
+    const blocks = [];
+    for (let i = 0; i < list.length; i++) {
+        const item = list[i];
+        if (!item || typeof item !== 'object')
+            continue;
+        const b = item;
+        const topic = pickString(b, ['topic', 'heading', 'title', 'name', 'concept']) ??
+            `Page ${fallbackPageNumber} — Concept ${i + 1}`;
+        const cue = pickString(b, ['cue', 'question', 'prompt']) ?? `${topic} — how?`;
+        const rawNotes = Array.isArray(b.notes)
+            ? b.notes
+            : typeof b.content_markdown === 'string'
+                ? b.content_markdown.split('\n').filter((l) => l.trim().length > 0)
+                : typeof b.content === 'string'
+                    ? b.content.split('\n').filter((l) => l.trim().length > 0)
+                    : [];
+        const notes = rawNotes
+            .map((n) => {
+            if (typeof n === 'string' && n.trim())
+                return n.trim();
+            if (n && typeof n === 'object') {
+                const no = n;
+                const txt = pickString(no, ['text', 'note', 'point', 'bullet']);
+                if (txt)
+                    return { text: txt, uncertain: Boolean(no.uncertain) };
+            }
+            return null;
+        })
+            .filter((x) => x !== null);
+        if (notes.length === 0)
+            continue;
+        const diagramPresent = Boolean(b.diagram_present);
+        const diagramDesc = typeof b.diagram_description === 'string' && b.diagram_description.trim()
+            ? b.diagram_description.trim()
+            : null;
+        const keyTerms = Array.isArray(b.key_terms)
+            ? b.key_terms.filter((k) => typeof k === 'string' && k.trim().length > 0)
+            : extractKeywords(`${topic} ${notes.map((x) => (typeof x === 'string' ? x : x.text)).join(' ')}`, 4);
+        const parsed = WorkerConceptBlockSchema.safeParse({
+            topic,
+            cue,
+            notes,
+            diagram_present: diagramPresent,
+            diagram_description: diagramPresent ? diagramDesc : null,
+            key_terms: keyTerms,
+        });
+        if (parsed.success)
+            blocks.push(parsed.data);
+    }
+    return blocks.length > 0 ? blocks : null;
 }
 export const STAGE4_SYSTEM_PROMPT = `You are a fast, diligent student transcribing and organizing a lecture in real time — NOT a summarizer.
 
@@ -542,6 +621,68 @@ export class DeterministicLocalProvider {
         }
         return findings;
     }
+    async runWorkerNoteCall(input) {
+        this.tracker.record('worker_page_synthesis', Math.max(120, Math.ceil(input.transcript_segment.length / 4)), 0);
+        const sentences = input.transcript_segment
+            .split(/(?<=[.?!])\s+/)
+            .map((s) => stripFillerWords(s))
+            .filter(Boolean);
+        if (sentences.length === 0) {
+            return [
+                {
+                    topic: `Page ${input.page_number} Notes`,
+                    cue: `Page ${input.page_number} — summary?`,
+                    notes: ['(No substantive speech content detected)'],
+                    diagram_present: false,
+                    diagram_description: null,
+                    key_terms: [],
+                },
+            ];
+        }
+        const groups = [];
+        for (let i = 0; i < sentences.length; i += 4) {
+            groups.push(sentences.slice(i, i + 4));
+        }
+        const diagramRe = /\b(diagram|figure|graph|waveform|bitstream|chart|plot|draw|sketch|architecture|circuit)\b/i;
+        return groups.map((group, gIdx) => {
+            const joined = group.join(' ');
+            const kws = extractKeywords(joined, 4);
+            // Reuse existing concept cue wording if a key term matches concept_index_hits
+            const matchedHint = input.concept_index_hits.find((h) => joined.toLowerCase().includes(h.term.toLowerCase()));
+            const topic = matchedHint?.term
+                ? matchedHint.term.charAt(0).toUpperCase() + matchedHint.term.slice(1)
+                : inferHeadingTitle(joined, input.page_number, classifySentenceKind(joined));
+            const cue = matchedHint?.cue ?? `${topic.split(' ').slice(0, 4).join(' ')} — how?`;
+            const hasDiagram = diagramRe.test(joined);
+            return {
+                topic: topic || `Page ${input.page_number} — Part ${gIdx + 1}`,
+                cue,
+                notes: group.map((line) => line.replace(/\s+is\s+defined\s+as\s+/i, ' → ')),
+                diagram_present: hasDiagram,
+                diagram_description: hasDiagram ? `Visual referenced in: ${group[0].slice(0, 110)}` : null,
+                key_terms: kws,
+            };
+        });
+    }
+    async runDiagramSpecialist(input) {
+        this.tracker.record('diagram_specialist', 90, 0);
+        return {
+            diagram_description: input.hint,
+            elements: extractKeywords(input.transcript_segment, 4),
+            flow: [],
+            caption: input.hint.slice(0, 80),
+        };
+    }
+    async resolveConflictsBatch(conflicts) {
+        this.tracker.record('conflict_resolver_batch', 80 * Math.max(1, conflicts.length), 0);
+        return conflicts.map((c) => ({
+            conflict_id: c.conflict_id,
+            action: 'supersede',
+            winning_topic: c.topic_b,
+            reason: `Later statement on Page ${c.page_b} updates earlier statement on Page ${c.page_a}.`,
+            merged_note: c.notes_b[0],
+        }));
+    }
     getCostLogs() {
         return this.tracker.getLogs();
     }
@@ -600,17 +741,21 @@ export class OpenRouterProvider {
             return;
         await new Promise((resolve) => setTimeout(resolve, ms));
     }
-    async chatJson(stage, model, systemPrompt, userPrompt, costPer1k = 0) {
+    async chatJson(stage, model, systemPrompt, userPrompt, costPer1k = 0, expectArray = false) {
         const maxRetries = this.config.maxRetries ?? 3;
         const baseMs = this.config.retryBaseMs ?? 2000;
         const isFree = model.includes('/free') || model.endsWith(':free');
         const url = `${this.config.baseUrl.replace(/\/$/, '')}/chat/completions`;
-        const body = JSON.stringify({
+        const payload = {
             model,
             temperature: 0,
-            response_format: { type: 'json_object' },
             messages: [this.buildSystemMessage(systemPrompt), { role: 'user', content: userPrompt }],
-        });
+        };
+        // Avoid forcing json_object when the prompt specifies a top-level JSON array
+        if (!expectArray) {
+            payload.response_format = { type: 'json_object' };
+        }
+        const body = JSON.stringify(payload);
         let lastErr = null;
         let lastStatus;
         for (let attempt = 0; attempt <= maxRetries; attempt++) {
@@ -773,6 +918,62 @@ export class OpenRouterProvider {
             if (this.config.strictCheckpoint && err instanceof RetryableLLMError)
                 throw err;
             return this.fallback.auditCheckpoint(input);
+        }
+    }
+    async runWorkerNoteCall(input) {
+        const userPayload = {
+            bridge_context: input.bridge_context,
+            concept_index_hits: input.concept_index_hits,
+        };
+        if (input.correction_hints.length > 0) {
+            userPayload.correction_hints = input.correction_hints;
+        }
+        // Dynamic segment placed last for prompt-cache friendliness
+        userPayload.transcript_segment = input.transcript_segment;
+        try {
+            const raw = await this.chatJson('worker_page_synthesis', this.config.model, NOTES_WORKER_SYSTEM_PROMPT, JSON.stringify(userPayload), 0, true);
+            const normalized = normalizeWorkerBlocksResponse(raw, input.page_number);
+            if (normalized)
+                return normalized;
+            console.warn(`[worker] Non-conforming worker JSON on page ${input.page_number}; falling back to deterministic extraction.`);
+            return this.fallback.runWorkerNoteCall(input);
+        }
+        catch (err) {
+            if (this.config.strictCheckpoint && err instanceof RetryableLLMError)
+                throw err;
+            return this.fallback.runWorkerNoteCall(input);
+        }
+    }
+    async runDiagramSpecialist(input) {
+        try {
+            const raw = await this.chatJson('diagram_specialist', this.config.fastModel, DIAGRAM_SPECIALIST_SYSTEM_PROMPT, JSON.stringify({ hint: input.hint, transcript_segment: input.transcript_segment }), 0);
+            if (raw && typeof raw.diagram_description === 'string') {
+                return {
+                    diagram_description: raw.diagram_description,
+                    elements: Array.isArray(raw.elements) ? raw.elements : [],
+                    flow: Array.isArray(raw.flow) ? raw.flow : [],
+                    caption: typeof raw.caption === 'string' ? raw.caption : undefined,
+                };
+            }
+            return this.fallback.runDiagramSpecialist(input);
+        }
+        catch (err) {
+            if (this.config.strictCheckpoint && err instanceof RetryableLLMError)
+                throw err;
+            return this.fallback.runDiagramSpecialist(input);
+        }
+    }
+    async resolveConflictsBatch(conflicts) {
+        if (conflicts.length === 0)
+            return [];
+        try {
+            const res = await this.chatJson('conflict_resolver_batch', this.config.fastModel, CONFLICT_RESOLVER_SYSTEM_PROMPT, JSON.stringify({ conflicts }), 0);
+            return Array.isArray(res.resolutions) ? res.resolutions : [];
+        }
+        catch (err) {
+            if (this.config.strictCheckpoint && err instanceof RetryableLLMError)
+                throw err;
+            return this.fallback.resolveConflictsBatch(conflicts);
         }
     }
     getCostLogs() {

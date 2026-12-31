@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import type { BoundaryEvaluationLog, ConceptIndexEntry, CorrectionRecord, DriftReport, LecturePage, PageNote, PageVectorEntry, StageCostLog, StrippedCitationLog, TimestampConfidence } from '../modules/note-taker/types.js';
+import type { WorkerPageOutput } from '../modules/note-taker/workerTypes.js';
 export type PipelineJobStatus = 'queued' | 'running' | 'paused' | 'failed' | 'completed';
 export interface PipelineJobError {
     page: number;
@@ -35,6 +36,7 @@ export interface PipelineJobRecord {
     drift_reports: DriftReport[];
     cost_summary: StageCostLog[];
     concept_counter: number;
+    worker_outputs?: WorkerPageOutput[];
     lecture_id: string | null;
     last_error: PipelineJobError | null;
     created_at: string;
