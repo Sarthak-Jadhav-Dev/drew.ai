@@ -1,6 +1,6 @@
 import { PageNoteSchema, } from './types.js';
 import { CONFLICT_RESOLVER_SYSTEM_PROMPT, DIAGRAM_SPECIALIST_SYSTEM_PROMPT, NOTES_WORKER_SYSTEM_PROMPT, } from './prompts/notesWorkerPrompt.js';
-import { WorkerConceptBlockSchema, } from './workerTypes.js';
+import { buildFallbackMermaidCode, sanitizeMermaidCode, WorkerConceptBlockSchema, } from './workerTypes.js';
 import { computeDeterministicEmbedding, extractKeywords, formatTimestamp, normalizeTranscriptForPrompt, stripFillerWords, tokenOverlapRatio, } from './utils.js';
 /**
  * Thrown on transient upstream LLM failures (429, 5xx, timeouts) when `strictCheckpoint` is enabled,
@@ -666,11 +666,18 @@ export class DeterministicLocalProvider {
     }
     async runDiagramSpecialist(input) {
         this.tracker.record('diagram_specialist', 90, 0);
+        const elements = extractKeywords(input.transcript_segment, 4);
+        const mermaid_code = buildFallbackMermaidCode({
+            diagram_description: input.hint,
+            elements,
+            flow: [],
+        });
         return {
             diagram_description: input.hint,
-            elements: extractKeywords(input.transcript_segment, 4),
+            elements,
             flow: [],
             caption: input.hint.slice(0, 80),
+            mermaid_code,
         };
     }
     async resolveConflictsBatch(conflicts) {
@@ -948,11 +955,20 @@ export class OpenRouterProvider {
         try {
             const raw = await this.chatJson('diagram_specialist', this.config.fastModel, DIAGRAM_SPECIALIST_SYSTEM_PROMPT, JSON.stringify({ hint: input.hint, transcript_segment: input.transcript_segment }), 0);
             if (raw && typeof raw.diagram_description === 'string') {
+                const elements = Array.isArray(raw.elements) ? raw.elements : [];
+                const flow = Array.isArray(raw.flow) ? raw.flow : [];
+                const mermaid_code = sanitizeMermaidCode(raw.mermaid_code) ??
+                    buildFallbackMermaidCode({
+                        diagram_description: raw.diagram_description,
+                        elements,
+                        flow,
+                    });
                 return {
                     diagram_description: raw.diagram_description,
-                    elements: Array.isArray(raw.elements) ? raw.elements : [],
-                    flow: Array.isArray(raw.flow) ? raw.flow : [],
+                    elements,
+                    flow,
                     caption: typeof raw.caption === 'string' ? raw.caption : undefined,
+                    mermaid_code,
                 };
             }
             return this.fallback.runDiagramSpecialist(input);

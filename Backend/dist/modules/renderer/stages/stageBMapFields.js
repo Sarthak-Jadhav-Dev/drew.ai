@@ -18,7 +18,16 @@ function parseCornellContent(markdown) {
     const bullets = [];
     const adv_dis_lines = [];
     const diagram_descriptions = [];
-    for (const rawLine of markdown.split('\n')) {
+    const mermaid_diagrams = [];
+    // Extract fenced ```mermaid ... ``` blocks before line-by-line bullet parsing
+    const strippedMarkdown = markdown.replace(/```mermaid\s*\r?\n([\s\S]*?)```/gi, (_full, code) => {
+        const cleaned = code.trim();
+        if (cleaned) {
+            mermaid_diagrams.push({ code: cleaned });
+        }
+        return '';
+    });
+    for (const rawLine of strippedMarkdown.split('\n')) {
         const line = rawLine.trim();
         if (!line)
             continue;
@@ -61,7 +70,13 @@ function parseCornellContent(markdown) {
             is_uncertain: isUncertain,
         });
     }
-    return { bullets, adv_dis_lines, diagram_descriptions };
+    // Pair captions from diagram_descriptions onto extracted Mermaid diagrams when present
+    for (let i = 0; i < mermaid_diagrams.length; i++) {
+        if (diagram_descriptions[i]) {
+            mermaid_diagrams[i].caption = diagram_descriptions[i];
+        }
+    }
+    return { bullets, adv_dis_lines, diagram_descriptions, mermaid_diagrams };
 }
 marked.setOptions({
     gfm: true,
@@ -72,10 +87,15 @@ const SANITIZE_OPTIONS = {
         'p', 'br', 'strong', 'b', 'em', 'i', 'u', 'code', 'pre',
         'ul', 'ol', 'li', 'blockquote', 'h3', 'h4', 'h5', 'h6',
         'table', 'thead', 'tbody', 'tr', 'th', 'td', 'hr', 'a', 'span',
+        'figure', 'figcaption', 'div',
     ],
     allowedAttributes: {
         a: ['href', 'title'],
         code: ['class'],
+        pre: ['class'],
+        div: ['class'],
+        figure: ['class'],
+        figcaption: ['class'],
         span: ['class'],
     },
     allowedSchemes: ['http', 'https', 'mailto'],
@@ -101,7 +121,9 @@ function renderMarkdownSafe(markdown) {
     // then sanitize the resulting HTML with a strict allowlist.
     const escapedInput = markdown.replace(/<([/a-zA-Z][^>]*)>/g, '&lt;$1&gt;');
     const rawHtml = marked.parse(escapedInput, { async: false });
-    return sanitizeHtml(rawHtml, SANITIZE_OPTIONS);
+    // Convert fenced ```mermaid code blocks into clean figure containers for PDF compilation
+    const withMermaid = rawHtml.replace(/<pre><code class="language-mermaid">([\s\S]*?)<\/code><\/pre>/gi, '<figure class="mermaid-figure"><pre class="mermaid">$1</pre></figure>');
+    return sanitizeHtml(withMermaid, SANITIZE_OPTIONS);
 }
 /**
  * Stage B — Field Mapping.
@@ -202,11 +224,14 @@ export function runStageBMapFields(document, templateId) {
             adv_dis_lines: parsed.adv_dis_lines,
             has_adv_dis: parsed.adv_dis_lines.length > 0,
             diagram_descriptions: parsed.diagram_descriptions,
-            has_diagram: parsed.diagram_descriptions.length > 0,
+            mermaid_diagrams: parsed.mermaid_diagrams,
+            has_mermaid: parsed.mermaid_diagrams.length > 0,
+            has_diagram: parsed.diagram_descriptions.length > 0 && parsed.mermaid_diagrams.length === 0,
             fallback_html: rendered.html,
             has_structured_bullets: parsed.bullets.length > 0 ||
                 parsed.adv_dis_lines.length > 0 ||
-                parsed.diagram_descriptions.length > 0,
+                parsed.diagram_descriptions.length > 0 ||
+                parsed.mermaid_diagrams.length > 0,
         };
     });
     // Pack cue+notes blocks into A4-sized pages without ever splitting a cue from its notes
@@ -218,7 +243,7 @@ export function runStageBMapFields(document, templateId) {
         const weight = 2 +
             entry.bullets.length +
             entry.adv_dis_lines.length +
-            (entry.has_diagram ? 3 : 0);
+            (entry.has_mermaid ? 6 * entry.mermaid_diagrams.length : entry.has_diagram ? 3 : 0);
         if (currentEntries.length > 0 && currentWeight + weight > maxLinesPerPage) {
             cornellPages.push({
                 page_number: cornellPages.length + 1,

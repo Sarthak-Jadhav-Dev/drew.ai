@@ -19,9 +19,65 @@ export const DiagramDetailSchema = z.object({
   elements: z.array(z.string()).default([]),
   flow: z.array(z.string()).default([]),
   caption: z.string().optional(),
+  mermaid_code: z.string().nullable().optional(),
 });
 
 export type DiagramDetail = z.infer<typeof DiagramDetailSchema>;
+
+/**
+ * Strip markdown fences and validate basic Mermaid diagram header.
+ */
+export function sanitizeMermaidCode(raw?: string | null): string | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const cleaned = raw
+    .replace(/^```(?:mermaid)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .replace(/\\n/g, '\n')
+    .trim();
+  if (!cleaned) return null;
+  const validHeader = /^(flowchart|graph|sequenceDiagram|stateDiagram|classDiagram|erDiagram|mindmap|timeline|pie)\b/i;
+  return validHeader.test(cleaned) ? cleaned : null;
+}
+
+/**
+ * Build a safe, deterministic Mermaid flowchart when the LLM omits mermaid_code
+ * or when running in offline/deterministic mode.
+ */
+export function buildFallbackMermaidCode(detail: {
+  diagram_description: string;
+  elements?: string[];
+  flow?: string[];
+}): string | null {
+  const esc = (s: string) =>
+    s
+      .replace(/["`<>]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 42);
+
+  const flow = (detail.flow ?? []).map(esc).filter(Boolean).slice(0, 6);
+  if (flow.length >= 2) {
+    const lines = ['flowchart LR'];
+    for (let i = 0; i < flow.length; i++) {
+      lines.push(`  N${i}["${flow[i]}"]`);
+      if (i > 0) lines.push(`  N${i - 1} --> N${i}`);
+    }
+    return lines.join('\n');
+  }
+
+  const elements = (detail.elements ?? []).map(esc).filter(Boolean).slice(0, 6);
+  if (elements.length >= 2) {
+    const root = esc(detail.diagram_description) || 'Diagram';
+    const lines = ['flowchart TD', `  ROOT["${root}"]`];
+    for (let i = 0; i < elements.length; i++) {
+      lines.push(`  E${i}["${elements[i]}"]`);
+      lines.push(`  ROOT --> E${i}`);
+    }
+    return lines.join('\n');
+  }
+
+  return null;
+}
 
 /**
  * Exact output shape defined by Prompts/Notes-Prompt.txt.

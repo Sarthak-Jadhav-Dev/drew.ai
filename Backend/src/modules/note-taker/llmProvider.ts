@@ -17,6 +17,8 @@ import {
   NOTES_WORKER_SYSTEM_PROMPT,
 } from './prompts/notesWorkerPrompt.js';
 import {
+  buildFallbackMermaidCode,
+  sanitizeMermaidCode,
   WorkerConceptBlockSchema,
   type ConceptHintItem,
   type ConflictResolution,
@@ -865,11 +867,18 @@ export class DeterministicLocalProvider implements LLMProvider {
 
   async runDiagramSpecialist(input: DiagramSpecialistInput): Promise<DiagramDetail | null> {
     this.tracker.record('diagram_specialist', 90, 0);
+    const elements = extractKeywords(input.transcript_segment, 4);
+    const mermaid_code = buildFallbackMermaidCode({
+      diagram_description: input.hint,
+      elements,
+      flow: [],
+    });
     return {
       diagram_description: input.hint,
-      elements: extractKeywords(input.transcript_segment, 4),
+      elements,
       flow: [],
       caption: input.hint.slice(0, 80),
+      mermaid_code,
     };
   }
 
@@ -1232,11 +1241,21 @@ export class OpenRouterProvider implements LLMProvider {
         0
       );
       if (raw && typeof raw.diagram_description === 'string') {
+        const elements = Array.isArray(raw.elements) ? raw.elements : [];
+        const flow = Array.isArray(raw.flow) ? raw.flow : [];
+        const mermaid_code =
+          sanitizeMermaidCode(raw.mermaid_code) ??
+          buildFallbackMermaidCode({
+            diagram_description: raw.diagram_description,
+            elements,
+            flow,
+          });
         return {
           diagram_description: raw.diagram_description,
-          elements: Array.isArray(raw.elements) ? raw.elements : [],
-          flow: Array.isArray(raw.flow) ? raw.flow : [],
+          elements,
+          flow,
           caption: typeof raw.caption === 'string' ? raw.caption : undefined,
+          mermaid_code,
         };
       }
       return this.fallback.runDiagramSpecialist(input);

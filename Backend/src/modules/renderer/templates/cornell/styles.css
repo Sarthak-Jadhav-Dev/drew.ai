@@ -358,7 +358,44 @@ html, body {
   color: #991b1b;
 }
 
-/* Placeholder box for flagged diagrams (never drawn directly) */
+/* Compiled Mermaid vector diagram card */
+.mermaid-figure {
+  margin: 8px 0 4px;
+  padding: 10px 12px 8px;
+  border: 1.25px solid #cbd5e1;
+  border-radius: 10px;
+  background: #ffffff;
+  break-inside: avoid;
+  page-break-inside: avoid;
+  overflow: hidden;
+}
+
+.mermaid-svg-wrap {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  width: 100%;
+  overflow: hidden;
+}
+
+.mermaid-svg-wrap svg {
+  max-width: 100% !important;
+  max-height: 220px;
+  height: auto !important;
+}
+
+.mermaid-caption {
+  margin-top: 6px;
+  padding-top: 5px;
+  border-top: 1px dashed #e2e8f0;
+  color: #475569;
+  font-family: "DM Sans", sans-serif;
+  font-size: 7.8pt;
+  font-style: italic;
+  text-align: center;
+}
+
+/* Placeholder box for flagged diagrams when no Mermaid SVG is available */
 .diagram-placeholder {
   margin-top: 7px;
   padding: 8px 10px;

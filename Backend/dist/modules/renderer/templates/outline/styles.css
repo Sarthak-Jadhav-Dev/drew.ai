@@ -342,3 +342,40 @@ html, body {
   font-size: 7.5pt;
   color: #6b7280;
 }
+
+/* Compiled Mermaid vector diagram card */
+.mermaid-figure {
+  margin: 10px 0 8px;
+  padding: 10px 12px 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #ffffff;
+  break-inside: avoid;
+  page-break-inside: avoid;
+  overflow: hidden;
+}
+
+.mermaid-svg-wrap {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  width: 100%;
+  overflow: hidden;
+}
+
+.mermaid-svg-wrap svg {
+  max-width: 100% !important;
+  max-height: 240px;
+  height: auto !important;
+}
+
+.mermaid-caption {
+  margin-top: 6px;
+  padding-top: 5px;
+  border-top: 1px dashed #e2e8f0;
+  color: #475569;
+  font-family: "DM Sans", sans-serif;
+  font-size: 8pt;
+  font-style: italic;
+  text-align: center;
+}

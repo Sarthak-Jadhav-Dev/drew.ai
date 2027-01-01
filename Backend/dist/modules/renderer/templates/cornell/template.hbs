@@ -90,6 +90,17 @@
                   </div>
                   {{/if}}
 
+                  {{#if has_mermaid}}
+                    {{#each mermaid_diagrams}}
+                    <figure class="mermaid-figure">
+                      <pre class="mermaid">{{code}}</pre>
+                      {{#if caption}}
+                      <figcaption class="mermaid-caption">{{caption}}</figcaption>
+                      {{/if}}
+                    </figure>
+                    {{/each}}
+                  {{/if}}
+
                   {{#if has_diagram}}
                     {{#each diagram_descriptions}}
                     <div class="diagram-placeholder">[diagram: {{this}}]</div>

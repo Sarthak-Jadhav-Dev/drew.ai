@@ -18,7 +18,9 @@ import {
   tokenOverlapRatio,
 } from '../utils.js';
 import {
+  buildFallbackMermaidCode,
   bulletToString,
+  sanitizeMermaidCode,
   type ConflictResolution,
   type FlaggedConflict,
   type WorkerPageOutput,
@@ -69,7 +71,12 @@ function formatBlockMarkdown(
   bullets: string[],
   diagramPresent: boolean,
   diagramDescription: string | null,
-  diagramDetail?: { elements?: string[]; flow?: string[]; caption?: string } | null
+  diagramDetail?: {
+    elements?: string[];
+    flow?: string[];
+    caption?: string;
+    mermaid_code?: string | null;
+  } | null
 ): string {
   const deduped: string[] = [];
   const seen = new Set<string>();
@@ -93,6 +100,19 @@ function formatBlockMarkdown(
     }
     if (diagramDetail?.flow && diagramDetail.flow.length > 0) {
       lines.push(`> *Flow:* ${diagramDetail.flow.join(' → ')}`);
+    }
+    const mermaidCode =
+      sanitizeMermaidCode(diagramDetail?.mermaid_code) ??
+      buildFallbackMermaidCode({
+        diagram_description: diagramDescription,
+        elements: diagramDetail?.elements,
+        flow: diagramDetail?.flow,
+      });
+    if (mermaidCode) {
+      lines.push('');
+      lines.push('```mermaid');
+      lines.push(mermaidCode);
+      lines.push('```');
     }
   }
 

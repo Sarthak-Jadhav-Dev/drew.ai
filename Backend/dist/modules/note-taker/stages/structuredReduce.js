@@ -1,6 +1,6 @@
 import { track } from '../../../utils/stageTimer.js';
 import { computeDeterministicEmbedding, cosineSimilarity, formatTimestamp, normalizeTranscriptForPrompt, tokenOverlapRatio, } from '../utils.js';
-import { bulletToString, } from '../workerTypes.js';
+import { buildFallbackMermaidCode, bulletToString, sanitizeMermaidCode, } from '../workerTypes.js';
 function normalizeKey(value) {
     return value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 }
@@ -52,6 +52,18 @@ function formatBlockMarkdown(bullets, diagramPresent, diagramDescription, diagra
         }
         if (diagramDetail?.flow && diagramDetail.flow.length > 0) {
             lines.push(`> *Flow:* ${diagramDetail.flow.join(' → ')}`);
+        }
+        const mermaidCode = sanitizeMermaidCode(diagramDetail?.mermaid_code) ??
+            buildFallbackMermaidCode({
+                diagram_description: diagramDescription,
+                elements: diagramDetail?.elements,
+                flow: diagramDetail?.flow,
+            });
+        if (mermaidCode) {
+            lines.push('');
+            lines.push('```mermaid');
+            lines.push(mermaidCode);
+            lines.push('```');
         }
     }
     return lines.join('\n') || '- (No substantive details extracted)';

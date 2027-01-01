@@ -19,18 +19,34 @@ export declare const DiagramDetailSchema: z.ZodObject<{
     elements: z.ZodDefault<z.ZodArray<z.ZodString, "many">>;
     flow: z.ZodDefault<z.ZodArray<z.ZodString, "many">>;
     caption: z.ZodOptional<z.ZodString>;
+    mermaid_code: z.ZodOptional<z.ZodNullable<z.ZodString>>;
 }, "strip", z.ZodTypeAny, {
     diagram_description: string;
     elements: string[];
     flow: string[];
     caption?: string | undefined;
+    mermaid_code?: string | null | undefined;
 }, {
     diagram_description: string;
     elements?: string[] | undefined;
     flow?: string[] | undefined;
     caption?: string | undefined;
+    mermaid_code?: string | null | undefined;
 }>;
 export type DiagramDetail = z.infer<typeof DiagramDetailSchema>;
+/**
+ * Strip markdown fences and validate basic Mermaid diagram header.
+ */
+export declare function sanitizeMermaidCode(raw?: string | null): string | null;
+/**
+ * Build a safe, deterministic Mermaid flowchart when the LLM omits mermaid_code
+ * or when running in offline/deterministic mode.
+ */
+export declare function buildFallbackMermaidCode(detail: {
+    diagram_description: string;
+    elements?: string[];
+    flow?: string[];
+}): string | null;
 /**
  * Exact output shape defined by Prompts/Notes-Prompt.txt.
  */
@@ -55,16 +71,19 @@ export declare const WorkerConceptBlockSchema: z.ZodObject<{
         elements: z.ZodDefault<z.ZodArray<z.ZodString, "many">>;
         flow: z.ZodDefault<z.ZodArray<z.ZodString, "many">>;
         caption: z.ZodOptional<z.ZodString>;
+        mermaid_code: z.ZodOptional<z.ZodNullable<z.ZodString>>;
     }, "strip", z.ZodTypeAny, {
         diagram_description: string;
         elements: string[];
         flow: string[];
         caption?: string | undefined;
+        mermaid_code?: string | null | undefined;
     }, {
         diagram_description: string;
         elements?: string[] | undefined;
         flow?: string[] | undefined;
         caption?: string | undefined;
+        mermaid_code?: string | null | undefined;
     }>>>;
 }, "strip", z.ZodTypeAny, {
     diagram_description: string | null;
@@ -81,6 +100,7 @@ export declare const WorkerConceptBlockSchema: z.ZodObject<{
         elements: string[];
         flow: string[];
         caption?: string | undefined;
+        mermaid_code?: string | null | undefined;
     } | null | undefined;
 }, {
     topic: string;
@@ -97,6 +117,7 @@ export declare const WorkerConceptBlockSchema: z.ZodObject<{
         elements?: string[] | undefined;
         flow?: string[] | undefined;
         caption?: string | undefined;
+        mermaid_code?: string | null | undefined;
     } | null | undefined;
 }>;
 export type WorkerConceptBlock = z.infer<typeof WorkerConceptBlockSchema>;

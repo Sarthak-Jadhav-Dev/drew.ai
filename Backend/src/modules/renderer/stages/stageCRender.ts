@@ -1,9 +1,106 @@
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Handlebars from 'handlebars';
-import puppeteer from 'puppeteer-core';
+import puppeteer, { type Page } from 'puppeteer-core';
 import type { LayoutQAIssue, LayoutQAReport, TemplateContext, TemplateId } from '../types.js';
+
+const require = createRequire(import.meta.url);
+
+function resolveMermaidScriptPath(): string | null {
+  try {
+    const resolved = require.resolve('mermaid/dist/mermaid.min.js');
+    return fs.existsSync(resolved) ? resolved : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Compile every `<pre class="mermaid">` block inside headless Chromium into inline vector SVG.
+ * Uses local `mermaid/dist/mermaid.min.js` (100% offline, zero CDN dependency).
+ * Invalid Mermaid blocks gracefully degrade to a styled fallback note without failing PDF export.
+ */
+async function compileMermaidDiagrams(page: Page): Promise<number> {
+  // Capture raw Mermaid source BEFORE injecting mermaid.min.js so its default
+  // `startOnLoad: true` behavior can never pre-parse or mutate node contents.
+  const rawCodes = await page.evaluate(() => {
+    const nodes = Array.from(document.querySelectorAll('pre.mermaid'));
+    return nodes.map((node, i) => {
+      const code = (node.textContent || '').trim();
+      node.classList.remove('mermaid');
+      node.classList.add('drew-mermaid-pending');
+      node.setAttribute('data-drew-mermaid-idx', String(i));
+      return code;
+    });
+  });
+
+  if (rawCodes.length === 0) return 0;
+
+  const mermaidPath = resolveMermaidScriptPath();
+  if (!mermaidPath) return 0;
+
+  await page.addScriptTag({ path: mermaidPath });
+
+  return page.evaluate(async (codes: string[]) => {
+    const win = window as unknown as {
+      mermaid?: {
+        initialize: (cfg: Record<string, unknown>) => void;
+        render: (id: string, def: string) => Promise<{ svg: string }>;
+      };
+    };
+    if (!win.mermaid) return 0;
+
+    win.mermaid.initialize({
+      startOnLoad: false,
+      theme: 'neutral',
+      securityLevel: 'strict',
+      fontFamily: '"DM Sans", "Poppins", sans-serif',
+      flowchart: {
+        useMaxWidth: true,
+        htmlLabels: true,
+        curve: 'basis',
+      },
+      sequence: { useMaxWidth: true },
+    });
+
+    let rendered = 0;
+
+    for (let i = 0; i < codes.length; i++) {
+      const node = document.querySelector(`[data-drew-mermaid-idx="${i}"]`);
+      const code = codes[i];
+      if (!node || !code) continue;
+
+      try {
+        const { svg } = await win.mermaid.render(`drew-mermaid-${i}`, code);
+        const wrapper = document.createElement('div');
+        wrapper.className = 'mermaid-svg-wrap';
+        wrapper.innerHTML = svg;
+        const svgEl = wrapper.querySelector('svg');
+        if (svgEl) {
+          svgEl.style.maxWidth = '100%';
+          svgEl.style.height = 'auto';
+          svgEl.style.display = 'block';
+          svgEl.style.margin = '0 auto';
+        }
+        node.replaceWith(wrapper);
+        rendered += 1;
+      } catch (err) {
+        const fallback = document.createElement('div');
+        fallback.className = 'diagram-placeholder';
+        const caption = node.closest('figure')?.querySelector('figcaption')?.textContent?.trim();
+        fallback.textContent = caption
+          ? `[diagram: ${caption}]`
+          : `[diagram could not be compiled]`;
+        fallback.setAttribute('data-mermaid-error', err instanceof Error ? err.message : String(err));
+        node.replaceWith(fallback);
+      }
+    }
+
+    return rendered;
+  }, rawCodes);
+}
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -137,6 +234,7 @@ export async function runStageCRenderWithQA(
     // A4 width at 96dpi ~ 794px, height ~ 1123px (minus default print margins)
     await page.setViewport({ width: 794, height: 1123, deviceScaleFactor: 1 });
     await page.setContent(html, { waitUntil: 'load' });
+    await compileMermaidDiagrams(page);
     await page.emulateMediaType('print');
 
     // Stage D — Deterministic DOM-level layout QA checks before saving PDF

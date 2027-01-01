@@ -236,6 +236,11 @@ export interface CornellNoteEntry {
     }>;
     has_adv_dis: boolean;
     diagram_descriptions: string[];
+    mermaid_diagrams: Array<{
+        code: string;
+        caption?: string;
+    }>;
+    has_mermaid: boolean;
     has_diagram: boolean;
     fallback_html: string;
     has_structured_bullets: boolean;
