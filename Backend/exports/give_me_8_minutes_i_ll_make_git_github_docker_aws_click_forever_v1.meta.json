@@ -1,0 +1,20 @@
+{
+  "lecture_slug": "give_me_8_minutes_i_ll_make_git_github_docker_aws_click_forever",
+  "version": 1,
+  "file": "give_me_8_minutes_i_ll_make_git_github_docker_aws_click_forever_v1.pdf",
+  "file_path": "D:\\Projects_Extended\\Drew\\Backend\\exports\\give_me_8_minutes_i_ll_make_git_github_docker_aws_click_forever_v1.pdf",
+  "meta_file": "give_me_8_minutes_i_ll_make_git_github_docker_aws_click_forever_v1.meta.json",
+  "template_id": "cornell",
+  "heuristic_template_id": "concept-map-sidebar",
+  "source_render_doc_hash": "sha256:816a85c4b4726779cccb65653169e9bca4ae557766cad664b9716965281a5120",
+  "size_bytes": 429736,
+  "page_count_rendered": 9,
+  "exported_at": "2027-01-01T06:19:15.169Z",
+  "cached": false,
+  "qa_report": {
+    "passed": true,
+    "page_count_rendered": 9,
+    "issues": [],
+    "checked_at": "2027-01-01T06:19:14.915Z"
+  }
+}

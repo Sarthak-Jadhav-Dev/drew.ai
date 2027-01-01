@@ -46,5 +46,72 @@
         "seconds": 0
       }
     ]
+  },
+  {
+    "runTotalSeconds": 227.93,
+    "events": [
+      {
+        "stage": "transcript_extraction",
+        "seconds": 5.13
+      },
+      {
+        "stage": "stage0_ingest",
+        "seconds": 0.02
+      },
+      {
+        "stage": "stage1_segmentation",
+        "seconds": 0.09
+      },
+      {
+        "stage": "batch_context_prep",
+        "seconds": 0.11
+      },
+      {
+        "stage": "worker_page_synthesis",
+        "seconds": 10.89,
+        "pageIndex": 0
+      },
+      {
+        "stage": "worker_page_synthesis",
+        "seconds": 23.6,
+        "pageIndex": 1
+      },
+      {
+        "stage": "worker_page_synthesis",
+        "seconds": 30.8,
+        "pageIndex": 4
+      },
+      {
+        "stage": "worker_page_synthesis",
+        "seconds": 34.08,
+        "pageIndex": 5
+      },
+      {
+        "stage": "worker_page_synthesis",
+        "seconds": 57.16,
+        "pageIndex": 3
+      },
+      {
+        "stage": "worker_page_synthesis",
+        "seconds": 62.27,
+        "pageIndex": 2
+      },
+      {
+        "stage": "drift_audit_lite",
+        "seconds": 0.01
+      },
+      {
+        "stage": "structured_reduce",
+        "seconds": 0.05
+      },
+      {
+        "stage": "merge_export_compiler",
+        "seconds": 0
+      },
+      {
+        "stage": "pdf_rendering",
+        "seconds": 3.72
+      }
+    ]
   }
 ]

@@ -1,7 +1,9 @@
-/* Self-contained isolated stylesheet for the Cornell template. */
+/* Self-contained isolated stylesheet for the Cornell Notes template (PDF Generator.txt spec).
+ * Fonts strictly limited to Google Fonts: Oswald, Poppins, and DM Sans.
+ */
 @page {
   size: A4;
-  margin: 14mm 12mm 16mm 12mm;
+  margin: 12mm 11mm 12mm 11mm;
 }
 
 * {
@@ -12,181 +14,220 @@ html, body {
   margin: 0;
   padding: 0;
   background: #ffffff;
-  color: #1f2933;
+  color: #17161a;
   font-family: "DM Sans", sans-serif;
-  font-size: 10pt;
-  line-height: 1.5;
+  font-size: 9.5pt;
+  line-height: 1.48;
   -webkit-print-color-adjust: exact;
   print-color-adjust: exact;
 }
 
-.sheet {
+.cornell-deck {
   width: 100%;
   max-width: 100%;
 }
 
-.doc-header {
-  border-bottom: 2.5px solid #1e3a5f;
-  padding-bottom: 12px;
-  margin-bottom: 14px;
+/* Each .cornell-page represents one printable A4 sheet (CSS-only pagination, zero JS) */
+.cornell-page {
+  display: flex;
+  flex-direction: column;
+  min-height: 266mm;
+  padding: 0;
+  page-break-after: always;
+  break-after: page;
 }
 
-.header-top {
+.cornell-page.is-last,
+.cornell-page:last-child {
+  page-break-after: auto;
+  break-after: auto;
+}
+
+/* Top bar: circled page badge left, Page No. + Date right */
+.page-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 6px;
+  gap: 12px;
+  border-bottom: 2px solid #1e3a5f;
+  padding-bottom: 8px;
+  margin-bottom: 10px;
+}
+
+.header-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.page-number-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  border-radius: 999px;
+  border: 2px solid #1e3a5f;
+  background: #f0f4f8;
+  color: #102a43;
   font-family: "Oswald", sans-serif;
-}
-
-.course-pill {
-  background: #1e3a5f;
-  color: #ffffff;
-  font-size: 7.5pt;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  padding: 3px 9px;
-  border-radius: 3px;
-}
-
-.template-tag {
-  color: #52606d;
-  font-size: 8pt;
+  font-size: 16pt;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  line-height: 1;
+}
+
+.header-title-group {
+  min-width: 0;
 }
 
 .doc-title {
-  margin: 4px 0 8px 0;
+  margin: 0;
   font-family: "Oswald", sans-serif;
-  font-size: 22pt;
+  font-size: 16pt;
+  font-weight: 700;
   line-height: 1.15;
   color: #102a43;
-  font-weight: 700;
   letter-spacing: 0.01em;
 }
 
-.doc-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 16px;
+.course-label {
+  display: block;
+  margin-top: 2px;
   font-family: "Oswald", sans-serif;
-  font-size: 8.5pt;
+  font-size: 7.5pt;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
   color: #52606d;
 }
 
-.toc {
-  background: #f5f7fa;
-  border: 1px solid #d9e2ec;
-  border-left: 4px solid #1e3a5f;
-  border-radius: 4px;
-  padding: 10px 14px;
-  margin-bottom: 16px;
+.header-right {
+  display: flex;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.meta-field {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  padding: 3px 9px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #fafbfc;
+}
+
+.meta-label {
   font-family: "Oswald", sans-serif;
-  break-inside: avoid;
-}
-
-.toc-title {
-  margin: 0 0 6px 0;
-  font-size: 8.5pt;
-  text-transform: uppercase;
+  font-size: 6.5pt;
+  font-weight: 600;
   letter-spacing: 0.08em;
-  color: #334e68;
+  text-transform: uppercase;
+  color: #627d98;
 }
 
-.toc-list {
-  margin: 0;
-  padding-left: 18px;
-  columns: 2;
-  column-gap: 20px;
-}
-
-.toc-list li {
+.meta-value {
+  font-family: "DM Sans", sans-serif;
   font-size: 8.5pt;
-  margin-bottom: 3px;
-  break-inside: avoid;
-}
-
-.toc-list a {
+  font-weight: 600;
   color: #102a43;
-  text-decoration: none;
-  font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 
-.toc-meta {
-  color: #7b8794;
-  font-size: 7.5pt;
-  margin-left: 4px;
-}
-
-.cornell-board {
-  width: 100%;
+/* Two-column Cornell structure */
+.cornell-body {
+  flex: 1;
   border-top: 1px solid #bcccdc;
+  border-left: 1px solid #d9e2ec;
+  border-right: 1px solid #d9e2ec;
+  border-radius: 8px;
+  overflow: hidden;
 }
 
-.cornell-col-headers {
+.col-heading-row {
   display: grid;
-  grid-template-columns: 24% 76%;
+  grid-template-columns: 27% 73%;
   background: #f0f4f8;
   border-bottom: 1.5px solid #9fb3c8;
   font-family: "Oswald", sans-serif;
   font-size: 7.5pt;
-  font-weight: 700;
+  font-weight: 600;
+  letter-spacing: 0.09em;
   text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: #486581;
+  color: #334e68;
 }
 
-.cue-col-label {
-  padding: 6px 10px;
+.cue-col-heading {
+  padding: 5px 10px;
   border-right: 1.5px solid #9fb3c8;
 }
 
-.notes-col-label {
-  padding: 6px 14px;
+.notes-col-heading {
+  padding: 5px 12px;
 }
 
-.cornell-row {
+/* Never split a cue from its full notes block across a page break */
+.cornell-pair {
   display: grid;
-  grid-template-columns: 24% 76%;
+  grid-template-columns: 27% 73%;
   border-bottom: 1px solid #d9e2ec;
   break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.cornell-pair:last-child {
+  border-bottom: none;
 }
 
 .cue-column {
-  padding: 12px 10px;
+  padding: 10px 10px;
   border-right: 1.5px solid #9fb3c8;
   background: #fafbfc;
-  font-family: "Oswald", sans-serif;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cue-top {
+  display: flex;
   align-items: flex-start;
+  gap: 6px;
 }
 
-.notes-column {
-  padding: 12px 14px;
-  min-width: 0;
-}
-
-.section-heading {
-  margin: 0 0 6px 0;
+.circled-num {
+  flex: 0 0 auto;
+  font-family: "Oswald", sans-serif;
   font-size: 11.5pt;
-  color: #102a43;
-  font-family: "Poppins", sans-serif;
   font-weight: 600;
-  line-height: 1.25;
-  break-after: avoid;
+  color: #1e3a5f;
+  line-height: 1.15;
+}
+
+.cue-text {
+  font-family: "Poppins", sans-serif;
+  font-size: 8.8pt;
+  font-weight: 600;
+  line-height: 1.3;
+  color: #102a43;
+}
+
+.cue-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
 }
 
 .type-chip {
-  font-size: 7pt;
-  font-weight: 700;
-  text-transform: uppercase;
+  font-family: "Oswald", sans-serif;
+  font-size: 6.5pt;
+  font-weight: 600;
   letter-spacing: 0.06em;
-  padding: 2px 7px;
+  text-transform: uppercase;
+  padding: 1.5px 6px;
   border-radius: 3px;
 }
 
@@ -197,106 +238,168 @@ html, body {
 .chip-continuation { background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; }
 
 .citation-badge {
-  font-size: 7.5pt;
+  font-family: "DM Sans", sans-serif;
+  font-size: 7pt;
   color: #486581;
   background: #eef2f6;
-  padding: 2px 6px;
+  padding: 1px 5px;
   border-radius: 3px;
   text-decoration: none;
   font-variant-numeric: tabular-nums;
 }
 
 .callout-badge {
-  font-size: 7pt;
-  font-weight: 700;
+  font-family: "Oswald", sans-serif;
+  font-size: 6.5pt;
+  font-weight: 600;
+  letter-spacing: 0.05em;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
   color: #92400e;
   background: #fffbeb;
   border: 1px solid #f59e0b;
-  padding: 2px 6px;
+  padding: 1px 5px;
   border-radius: 3px;
 }
 
-.type-definition .notes-column {
+.notes-column {
+  padding: 9px 11px;
+  min-width: 0;
+  background: #ffffff;
+}
+
+/* Softly curved rounded "cloud box" grouping cohesive sub-items */
+.cloud-box {
+  border: 1.25px solid #cbd5e1;
+  border-radius: 14px;
+  padding: 9px 12px;
+  background: #ffffff;
+  break-inside: avoid;
+}
+
+.type-definition .cloud-box {
+  border-color: #7dd3fc;
   background: #f8fcff;
-  border-left: 3px solid #0284c7;
 }
 
-.type-example .notes-column {
-  background: #f7fefb;
-  border-left: 3px solid #059669;
+.type-example .cloud-box {
+  border-color: #6ee7b7;
+  background: #f5fef9;
 }
 
-.type-aside .notes-column {
+.type-aside .cloud-box {
+  border-color: #fcd34d;
   background: #fffdf5;
-  border-left: 3px solid #d97706;
 }
 
-.type-correction .notes-column {
+.type-correction .cloud-box {
+  border-color: #fca5a5;
   background: #fef7f7;
-  border-left: 3px solid #dc2626;
 }
 
-.section-body p {
-  margin: 0 0 6px 0;
+.section-heading {
+  margin: 0 0 5px 0;
+  font-family: "Poppins", sans-serif;
+  font-size: 9.8pt;
+  font-weight: 600;
+  color: #102a43;
+  line-height: 1.25;
+  break-after: avoid;
 }
 
-.section-body p:last-child {
+.notes-list {
+  margin: 0;
+  padding-left: 16px;
+}
+
+.notes-list li {
+  margin-bottom: 3px;
+  font-family: "DM Sans", sans-serif;
+  font-size: 8.9pt;
+  line-height: 1.44;
+  color: #1f2933;
+}
+
+.notes-list li:last-child {
   margin-bottom: 0;
 }
 
-.section-body ul,
-.section-body ol {
-  margin: 4px 0 6px 0;
-  padding-left: 20px;
-}
-
-.section-body li {
-  margin-bottom: 3px;
-}
-
-.section-body blockquote {
-  margin: 4px 0;
-  padding: 6px 10px;
-  background: #fef9e7;
-  border-left: 3px solid #d97706;
-  color: #5c4009;
+.uncertain-tag {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: #fef3c7;
+  color: #92400e;
+  font-family: "DM Sans", sans-serif;
+  font-size: 7pt;
+  font-weight: 500;
   font-style: italic;
+}
+
+/* Visually set-apart indented two-line block for explicit Adv / Dis pairs */
+.adv-dis-block {
+  margin-top: 6px;
+  margin-left: 10px;
+  padding: 5px 9px;
+  border-radius: 8px;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  font-family: "DM Sans", sans-serif;
+  font-size: 8.5pt;
+  line-height: 1.4;
+}
+
+.adv-dis-line.is-adv {
+  color: #065f46;
+}
+
+.adv-dis-line.is-dis {
+  margin-top: 2px;
+  color: #991b1b;
+}
+
+/* Placeholder box for flagged diagrams (never drawn directly) */
+.diagram-placeholder {
+  margin-top: 7px;
+  padding: 8px 10px;
+  border: 1.25px dashed #64748b;
+  border-radius: 10px;
+  background: #f8fafc;
+  color: #334e68;
+  font-family: "DM Sans", sans-serif;
+  font-size: 8.2pt;
+  font-style: italic;
+  text-align: center;
+  break-inside: avoid;
+}
+
+.section-body code {
+  font-family: "DM Sans", sans-serif;
+  font-size: 8.5pt;
+  background: #eef2f6;
+  padding: 0 4px;
+  border-radius: 3px;
 }
 
 .section-body pre {
   background: #f1f5f9;
   border: 1px solid #cbd5e1;
-  border-radius: 4px;
-  padding: 8px 10px;
+  border-radius: 6px;
+  padding: 7px 9px;
   font-family: "DM Sans", sans-serif;
-  font-size: 8.5pt;
+  font-size: 8.2pt;
   white-space: pre-wrap;
   word-break: break-word;
   max-width: 100%;
   break-inside: avoid;
 }
 
-.section-body code {
-  font-family: "DM Sans", sans-serif;
-  font-size: 8.8pt;
-  background: #f1f5f9;
-  padding: 1px 4px;
-  border-radius: 2px;
-}
-
-.section-body pre code {
-  background: transparent;
-  padding: 0;
-}
-
 .section-body table {
   width: 100%;
   max-width: 100%;
   border-collapse: collapse;
-  font-size: 8.8pt;
-  margin: 6px 0;
+  font-size: 8.3pt;
+  margin: 4px 0;
   table-layout: fixed;
   word-wrap: break-word;
   break-inside: avoid;
@@ -305,74 +408,80 @@ html, body {
 .section-body th,
 .section-body td {
   border: 1px solid #cbd5e1;
-  padding: 4px 7px;
+  padding: 3px 6px;
   text-align: left;
-}
-
-.section-body th {
-  background: #e2e8f0;
-  font-family: "Oswald", sans-serif;
 }
 
 .section-body img {
   max-width: 100%;
   height: auto;
+}
+
+/* Bottom one-line Summary strip containing only topic names covered on that page */
+.summary-strip {
+  margin-top: 10px;
+  padding: 6px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #f5f7fa;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-family: "DM Sans", sans-serif;
+  font-size: 8.2pt;
   break-inside: avoid;
 }
 
-.glossary-block {
-  margin-top: 20px;
-  padding-top: 12px;
-  border-top: 2px solid #1e3a5f;
-}
-
-.glossary-title {
-  margin: 0 0 10px 0;
+.summary-label {
   font-family: "Oswald", sans-serif;
-  font-size: 13pt;
-  color: #102a43;
+  font-size: 8pt;
+  font-weight: 700;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
-  break-after: avoid;
+  color: #1e3a5f;
+  white-space: nowrap;
 }
 
-.glossary-grid {
+.summary-topics {
+  color: #334e68;
+  font-weight: 500;
+}
+
+/* Glossary appendix sheet */
+.glossary-sheet .glossary-grid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
   gap: 8px;
-}
-
-.glossary-card {
-  border: 1px solid #d9e2ec;
-  border-radius: 4px;
-  padding: 8px 10px;
-  background: #fafbfc;
-  break-inside: avoid;
+  flex: 1;
+  align-content: start;
 }
 
 .glossary-card-head {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
-  margin-bottom: 4px;
-  font-family: "Oswald", sans-serif;
+  gap: 6px;
+  margin-bottom: 3px;
 }
 
 .glossary-card h3 {
   margin: 0;
   font-family: "Poppins", sans-serif;
+  font-size: 9pt;
   font-weight: 600;
-  font-size: 9.2pt;
   color: #102a43;
 }
 
 .first-seen {
-  font-size: 7.5pt;
+  font-family: "Oswald", sans-serif;
+  font-size: 7pt;
   color: #627d98;
+  white-space: nowrap;
 }
 
 .glossary-def {
-  font-size: 8.5pt;
+  font-family: "DM Sans", sans-serif;
+  font-size: 8.2pt;
   color: #334e68;
 }
 
@@ -381,21 +490,13 @@ html, body {
 }
 
 .revision-appendix {
-  margin-top: 16px;
-  padding: 10px 12px;
-  border: 1px dashed #94a3b8;
-  background: #f8fafc;
-  font-size: 8.5pt;
-  break-inside: avoid;
+  margin-top: 10px;
+  border-style: dashed;
 }
 
-.doc-footer {
-  margin-top: 18px;
-  padding-top: 6px;
-  border-top: 1px solid #d9e2ec;
-  display: flex;
-  justify-content: space-between;
-  font-family: "Oswald", sans-serif;
-  font-size: 7.5pt;
-  color: #7b8794;
+.revision-title {
+  margin: 0 0 4px 0;
+  font-family: "Poppins", sans-serif;
+  font-size: 9pt;
+  font-weight: 600;
 }
