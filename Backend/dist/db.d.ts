@@ -1,12 +1,13 @@
 import { type StoredLecture } from './models/lectureModel.js';
 import { type PipelineJobRecord, type PipelineJobSummary } from './models/pipelineJobModel.js';
-import { type StoredUser } from './models/userModel.js';
+import { type StoredUser, type UserAiSettings } from './models/userModel.js';
 import type { ExportRecord } from './modules/renderer/types.js';
 export declare function connectDatabase(): Promise<'mongodb' | 'in-memory'>;
 export declare function getDbMode(): 'mongodb' | 'in-memory';
 export declare function createUser(user: StoredUser): Promise<StoredUser>;
 export declare function findUserByEmail(email: string): Promise<StoredUser | null>;
 export declare function findUserById(id: string): Promise<StoredUser | null>;
+export declare function updateUserAiSettings(userId: string, aiSettings: UserAiSettings | null): Promise<StoredUser | null>;
 export declare function saveLecture(lecture: StoredLecture): Promise<StoredLecture>;
 export declare function listLectures(userId: string): Promise<Array<Pick<StoredLecture, 'id' | 'video_id' | 'title' | 'course' | 'date' | 'duration_seconds' | 'timestamp_confidence' | 'transcript_source' | 'provider_mode' | 'created_at'> & {
     page_count: number;

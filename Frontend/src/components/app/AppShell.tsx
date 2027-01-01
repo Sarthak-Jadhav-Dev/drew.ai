@@ -1,13 +1,14 @@
 import { AnimatePresence, motion } from 'motion/react';
-import { FileText, House, LogOut, Menu, PanelLeftClose, Plus, X } from 'lucide-react';
+import { FileText, House, KeyRound, LogOut, Menu, PanelLeftClose, Plus, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate, useOutletContext } from 'react-router-dom';
-import { api } from '../../api';
+import { api, getLocalByok } from '../../api';
 import { useAuth } from '../../lib/auth';
 import { cn } from '../../lib/utils';
 import type { HealthResponse, LectureSummary, PipelineJobSummary } from '../../types';
 import { LogoMark } from '../ui/logo';
 import { ThemeToggle } from '../ui/theme-toggle';
+import { ByokSettingsModal } from './ByokSettingsModal';
 
 export interface ShellContext {
   lectures: LectureSummary[];
@@ -33,6 +34,22 @@ export function AppShell() {
   const [jobs, setJobs] = useState<PipelineJobSummary[]>([]);
   const [lecturesLoading, setLecturesLoading] = useState(true);
   const [health, setHealth] = useState<HealthResponse | null>(null);
+  const [byokOpen, setByokOpen] = useState(false);
+  const [hasActiveByok, setHasActiveByok] = useState(false);
+
+  const refreshByokBadge = useCallback(async () => {
+    const local = getLocalByok();
+    if (local) {
+      setHasActiveByok(true);
+      return;
+    }
+    try {
+      const res = await api.getByokSettings();
+      setHasActiveByok(res.has_server_key);
+    } catch {
+      setHasActiveByok(false);
+    }
+  }, []);
 
   const refreshLectures = useCallback(async () => {
     try {
@@ -53,8 +70,9 @@ export function AppShell() {
 
   useEffect(() => {
     void refreshLectures();
+    void refreshByokBadge();
     api.health().then(setHealth).catch(() => setHealth(null));
-  }, [refreshLectures]);
+  }, [refreshLectures, refreshByokBadge]);
 
   useEffect(() => {
     localStorage.setItem(COLLAPSE_KEY, collapsed ? '1' : '0');
@@ -247,6 +265,21 @@ export function AppShell() {
           <div className="h-5 w-px bg-border" />
           <Breadcrumb lectures={lectures} />
           <div className="ml-auto flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setByokOpen(true)}
+              className="inline-flex h-8 items-center gap-1.5 rounded-full border border-border bg-surface px-3 text-xs font-medium text-foreground transition-colors hover:bg-surface-2"
+              title="Configure your own AI API key"
+            >
+              <KeyRound className="size-3.5 text-muted" />
+              <span className="hidden sm:inline">API Key</span>
+              <span
+                className={cn(
+                  'size-1.5 rounded-full',
+                  hasActiveByok ? 'bg-success' : 'bg-muted/50'
+                )}
+              />
+            </button>
             <span className="hidden items-center gap-1.5 rounded-full border border-border px-2.5 py-1 text-xs text-muted sm:inline-flex">
               <span className={cn('size-1.5 rounded-full', health?.ok ? 'bg-success' : 'bg-danger')} />
               {health?.ok ? '' : 'Service offline'}
@@ -257,6 +290,12 @@ export function AppShell() {
         <main className="flex-1">
           <Outlet context={{ lectures, jobs, lecturesLoading, refreshLectures, health } satisfies ShellContext} />
         </main>
+
+        <ByokSettingsModal
+          open={byokOpen}
+          onClose={() => setByokOpen(false)}
+          onChanged={() => void refreshByokBadge()}
+        />
       </div>
     </div>
   );

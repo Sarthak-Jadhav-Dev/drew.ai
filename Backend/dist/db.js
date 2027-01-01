@@ -63,6 +63,19 @@ export async function findUserById(id) {
     }
     return memoryUsers.get(id) ?? null;
 }
+export async function updateUserAiSettings(userId, aiSettings) {
+    const updated_at = new Date().toISOString();
+    if (usingMongo) {
+        const doc = await UserModel.findOneAndUpdate({ id: userId }, { $set: { aiSettings, updated_at } }, { new: true, lean: true });
+        return doc ?? null;
+    }
+    const existing = memoryUsers.get(userId);
+    if (!existing)
+        return null;
+    const next = { ...existing, aiSettings, updated_at };
+    memoryUsers.set(userId, next);
+    return next;
+}
 /* ==============================
  * Lectures (scoped by userId)
  * ============================== */
