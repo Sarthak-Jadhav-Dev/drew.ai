@@ -15,7 +15,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 ENV CHROME_EXECUTABLE_PATH=/usr/bin/chromium
 ENV PYTHON_BIN=/opt/venv/bin/python
-ENV NODE_ENV=production
 
 WORKDIR /app
 
@@ -38,6 +37,7 @@ RUN cd Backend && npm run build && npm prune --omit=dev && mkdir -p /app/Backend
 
 WORKDIR /app/Backend
 
+ENV NODE_ENV=production
 ENV PORT=5000
 ENV TRANSCRIPT_PIPELINE_DIR=../Transcript-Pipeline
 ENV EXPORTS_DIR=/app/Backend/exports
