@@ -1,0 +1,35 @@
+# VCS & editor metadata
+.git
+.github
+.gitignore
+.vscode
+.agent
+.claude
+.cursor
+.devin
+.gemini
+.opencode
+
+# Frontend is deployed separately as a static site
+Frontend
+
+# Dependencies & build artifacts (rebuilt inside the container)
+**/node_modules
+Backend/dist
+Backend/exports
+Backend/stage_times.json
+**/__pycache__
+**/.pytest_cache
+**/.venv
+**/venv
+
+# Local secrets & logs
+**/.env
+**/.env.*
+!Backend/.env.example
+**/*.log
+
+# Docs & raw prompts not needed at runtime
+README.md
+Prompts
+assets
