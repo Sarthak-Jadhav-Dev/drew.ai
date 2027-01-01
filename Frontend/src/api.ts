@@ -20,6 +20,18 @@ import type {
 const TOKEN_STORAGE_KEY = 'drew_auth_token';
 const LOCAL_BYOK_KEY = 'drew_byok_config';
 
+/**
+ * Optional backend origin for production deployments (e.g. https://drew-backend-latest.onrender.com).
+ * Leave empty locally so Vite's dev proxy forwards `/api` -> `http://localhost:5000`.
+ */
+const API_BASE = (import.meta.env.VITE_API_URL as string | undefined)?.trim().replace(/\/+$/, '') ?? '';
+
+function resolveApiUrl(url: string): string {
+  if (!API_BASE) return url;
+  if (/^https?:\/\//i.test(url)) return url;
+  return `${API_BASE}${url.startsWith('/') ? url : `/${url}`}`;
+}
+
 export function getLocalByok(): LocalByokConfig | null {
   try {
     const raw = localStorage.getItem(LOCAL_BYOK_KEY);
@@ -68,10 +80,11 @@ export function setStoredToken(token: string | null): void {
  * Append JWT query parameter for direct browser PDF links (protected by requireAuth).
  */
 export function withAuthTokenUrl(url: string): string {
+  const fullUrl = resolveApiUrl(url);
   const token = getStoredToken();
-  if (!token) return url;
-  const sep = url.includes('?') ? '&' : '?';
-  return `${url}${sep}token=${encodeURIComponent(token)}`;
+  if (!token) return fullUrl;
+  const sep = fullUrl.includes('?') ? '&' : '?';
+  return `${fullUrl}${sep}token=${encodeURIComponent(token)}`;
 }
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -84,7 +97,7 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
     headers.Authorization = `Bearer ${token}`;
   }
 
-  const res = await fetch(url, {
+  const res = await fetch(resolveApiUrl(url), {
     ...init,
     headers,
   });
