@@ -1,0 +1,1 @@
+import{j as s,d as a}from"./index-C0YpD9_-.js";function e({className:r,...o}){return s.jsx("div",{className:a("rounded-2xl border border-border bg-surface shadow-[0_1px_2px_rgba(0,0,0,0.04)]",r),...o})}export{e as C};

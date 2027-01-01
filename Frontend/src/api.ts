@@ -1,11 +1,16 @@
 import type {
   AuthResponse,
   AuthUser,
+  ByokProviderId,
+  ByokProviderPreset,
+  ByokTestResult,
   ExportRecord,
   HealthResponse,
   LectureSummary,
+  LocalByokConfig,
   PipelineJobSummary,
   PreviewResponse,
+  PublicByokSettings,
   RenderDocument,
   StoredLecture,
   TemplateId,
@@ -13,6 +18,31 @@ import type {
 } from './types';
 
 const TOKEN_STORAGE_KEY = 'drew_auth_token';
+const LOCAL_BYOK_KEY = 'drew_byok_config';
+
+export function getLocalByok(): LocalByokConfig | null {
+  try {
+    const raw = localStorage.getItem(LOCAL_BYOK_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as LocalByokConfig;
+    if (parsed?.provider && parsed?.model && parsed?.apiKey) return parsed;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function setLocalByok(config: LocalByokConfig | null): void {
+  try {
+    if (config) {
+      localStorage.setItem(LOCAL_BYOK_KEY, JSON.stringify(config));
+    } else {
+      localStorage.removeItem(LOCAL_BYOK_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export function getStoredToken(): string | null {
   try {
@@ -95,13 +125,37 @@ export const api = {
   listLectures: () => requestJson<{ lectures: LectureSummary[] }>('/api/lectures'),
   getLecture: (id: string) => requestJson<StoredLecture>(`/api/lectures/${encodeURIComponent(id)}`),
   listJobs: () => requestJson<{ jobs: PipelineJobSummary[] }>('/api/pipeline/jobs'),
-  resumeJob: (jobId: string) =>
-    requestJson<{ job: PipelineJobSummary; lecture: StoredLecture }>(
+  resumeJob: (jobId: string) => {
+    const byok = getLocalByok();
+    return requestJson<{ job: PipelineJobSummary; lecture: StoredLecture }>(
       `/api/pipeline/jobs/${encodeURIComponent(jobId)}/resume`,
-      { method: 'POST' }
-    ),
+      {
+        method: 'POST',
+        body: JSON.stringify(byok ? { byok: { provider: byok.provider, apiKey: byok.apiKey, model: byok.model } } : {}),
+      }
+    );
+  },
   deleteJob: (jobId: string) =>
     requestJson<{ ok: boolean }>(`/api/pipeline/jobs/${encodeURIComponent(jobId)}`, {
+      method: 'DELETE',
+    }),
+
+  // BYOK (Bring Your Own Key)
+  byokProviders: () => requestJson<{ providers: ByokProviderPreset[] }>('/api/byok/providers'),
+  getByokSettings: () =>
+    requestJson<{ settings: PublicByokSettings | null; has_server_key: boolean }>('/api/byok/settings'),
+  testByok: (body: { provider: ByokProviderId; model: string; apiKey?: string }) =>
+    requestJson<ByokTestResult>('/api/byok/test', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  saveByokSettings: (body: { provider: ByokProviderId; model: string; apiKey: string }) =>
+    requestJson<{ ok: boolean; settings: PublicByokSettings }>('/api/byok/settings', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  deleteByokSettings: () =>
+    requestJson<{ ok: boolean; settings: null }>('/api/byok/settings', {
       method: 'DELETE',
     }),
   runSampleNoteTaker: () =>
@@ -138,19 +192,22 @@ export const api = {
     course?: string;
     template_id?: TemplateId;
     exportPdf?: boolean;
-  }) =>
-    requestJson<{
+  }) => {
+    const byok = getLocalByok();
+    return requestJson<{
       lecture: StoredLecture;
       preview: Pick<PreviewResponse, 'selection' | 'stats'>;
       export: ExportRecord | null;
       export_error?: string | null;
-    }>(
-      '/api/pipeline/run',
-      {
-        method: 'POST',
-        body: JSON.stringify(body),
-      }
-    ),
+    }>('/api/pipeline/run', {
+      method: 'POST',
+      body: JSON.stringify(
+        byok
+          ? { ...body, byok: { provider: byok.provider, apiKey: byok.apiKey, model: byok.model } }
+          : body
+      ),
+    });
+  },
   preview: (params: { lectureId?: string; render_document?: RenderDocument; template_id?: TemplateId }) =>
     requestJson<PreviewResponse>('/api/renderer/preview', {
       method: 'POST',

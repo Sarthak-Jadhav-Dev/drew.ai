@@ -3,7 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Router } from 'express';
 import { z } from 'zod';
-import { appendLectureExport, deletePipelineJob, findResumableJobByVideoId, getDbMode, getLectureById, getPipelineJobById, listLectures, listPipelineJobs, saveLecture, savePipelineJob, } from '../db.js';
+import { appendLectureExport, deletePipelineJob, findResumableJobByVideoId, findUserById, getDbMode, getLectureById, getPipelineJobById, listLectures, listPipelineJobs, saveLecture, savePipelineJob, } from '../db.js';
+import { buildProviderFromByok, decryptApiKey, } from '../services/byok.js';
+import { DEFAULT_NOTE_TAKER_CONFIG } from '../modules/note-taker/types.js';
 import { requireAuth } from '../middleware/auth.js';
 import { LectureInputSchema, RetryableLLMError, runNoteTakerPipeline, } from '../modules/note-taker/index.js';
 import { LayoutQAError, RenderValidationError, TEMPLATE_LIBRARY, TemplateIdSchema, listExportsForLecture, previewRenderedLecture, renderLectureToPdf, runStageASelectTemplate, } from '../modules/renderer/index.js';
@@ -170,6 +172,44 @@ apiRouter.post('/note-taker/run', requireAuth, async (req, res) => {
         });
     }
 });
+async function resolveRequestLLMProvider(req, userId, strictCheckpoint, maxLlmCalls) {
+    const cap = maxLlmCalls ?? DEFAULT_NOTE_TAKER_CONFIG.maxLlmCalls;
+    // 1. Browser-stored BYOK sent inline with this request (never persisted on server)
+    const inline = req.body?.byok;
+    if (inline &&
+        typeof inline.apiKey === 'string' &&
+        inline.apiKey.trim().length >= 8 &&
+        typeof inline.model === 'string' &&
+        inline.model.trim().length > 0 &&
+        (inline.provider === 'openrouter' || inline.provider === 'gemini' || inline.provider === 'openai')) {
+        return buildProviderFromByok({
+            provider: inline.provider,
+            apiKey: inline.apiKey.trim(),
+            model: inline.model.trim(),
+            maxLlmCalls: cap,
+            strictCheckpoint,
+        });
+    }
+    // 2. Server-saved (AES-256-GCM encrypted) BYOK stored in MongoDB on user profile
+    const user = await findUserById(userId);
+    if (user?.aiSettings?.encryptedApiKey) {
+        try {
+            const plainKey = decryptApiKey(user.aiSettings.encryptedApiKey);
+            return buildProviderFromByok({
+                provider: user.aiSettings.provider,
+                apiKey: plainKey,
+                model: user.aiSettings.model,
+                maxLlmCalls: cap,
+                strictCheckpoint,
+            });
+        }
+        catch (err) {
+            console.warn('[byok] Failed to decrypt saved server key:', err instanceof Error ? err.message : err);
+        }
+    }
+    // 3. Fall back to server .env / DeterministicLocalProvider
+    return undefined;
+}
 function extractYouTubeVideoId(url) {
     const m = url.trim().match(/(?:v=|youtu\.be\/|shorts\/|live\/|embed\/)([\w-]{11})/);
     return m ? m[1] : null;
@@ -246,9 +286,12 @@ apiRouter.post('/pipeline/run', requireAuth, async (req, res) => {
                 concept_counter: activeJob.concept_counter,
                 worker_outputs: activeJob.worker_outputs ?? [],
             };
+            const strict = req.body?.strictCheckpoint !== false;
+            const resolvedProvider = await resolveRequestLLMProvider(req, userId, strict, req.body?.config?.maxLlmCalls);
             result = await runNoteTakerPipeline(null, {
                 config: req.body?.config,
-                strictCheckpoint: req.body?.strictCheckpoint !== false,
+                provider: resolvedProvider,
+                strictCheckpoint: strict,
                 resumeFrom: resumeState,
                 onCheckpoint: async (state) => {
                     if (activeJob)
@@ -353,9 +396,12 @@ apiRouter.post('/pipeline/run', requireAuth, async (req, res) => {
                 };
                 await savePipelineJob(activeJob);
             }
+            const strict = req.body?.strictCheckpoint !== false;
+            const resolvedProvider = await resolveRequestLLMProvider(req, userId, strict, req.body?.config?.maxLlmCalls);
             result = await runNoteTakerPipeline(lectureInput, {
                 config: req.body?.config,
-                strictCheckpoint: req.body?.strictCheckpoint !== false,
+                provider: resolvedProvider,
+                strictCheckpoint: strict,
                 onCheckpoint: async (state) => {
                     if (activeJob)
                         await applyCheckpointToJob(activeJob, state);
@@ -662,9 +708,12 @@ apiRouter.post('/pipeline/jobs', requireAuth, async (req, res) => {
     };
     await savePipelineJob(job);
     try {
+        const strict = req.body?.strictCheckpoint !== false;
+        const resolvedProvider = await resolveRequestLLMProvider(req, userId, strict, req.body?.config?.maxLlmCalls);
         const result = await runNoteTakerPipeline(lectureInput, {
             config: req.body?.config,
-            strictCheckpoint: req.body?.strictCheckpoint !== false,
+            provider: resolvedProvider,
+            strictCheckpoint: strict,
             onCheckpoint: async (state) => {
                 await applyCheckpointToJob(job, state);
             },
@@ -752,9 +801,12 @@ apiRouter.post('/pipeline/jobs/:jobId/resume', requireAuth, async (req, res) => 
         worker_outputs: job.worker_outputs ?? [],
     };
     try {
+        const strict = req.body?.strictCheckpoint !== false;
+        const resolvedProvider = await resolveRequestLLMProvider(req, req.user.id, strict, req.body?.config?.maxLlmCalls);
         const result = await runNoteTakerPipeline(null, {
             config: req.body?.config,
-            strictCheckpoint: req.body?.strictCheckpoint !== false,
+            provider: resolvedProvider,
+            strictCheckpoint: strict,
             resumeFrom: resumeState,
             onCheckpoint: async (state) => {
                 await applyCheckpointToJob(job, state);

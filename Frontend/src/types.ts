@@ -223,3 +223,45 @@ export interface PipelineJobSummary {
   created_at: string;
   updated_at: string;
 }
+
+export type ByokProviderId = 'openrouter' | 'gemini' | 'openai';
+
+export interface ByokModelOption {
+  id: string;
+  label: string;
+  note?: string;
+}
+
+export interface ByokProviderPreset {
+  id: ByokProviderId;
+  name: string;
+  baseUrl: string;
+  keyPrefixHint: string;
+  docsUrl: string;
+  models: ByokModelOption[];
+}
+
+export interface PublicByokSettings {
+  provider: ByokProviderId;
+  model: string;
+  isCustomModel: boolean;
+  keyPreview: string;
+  updated_at: string;
+}
+
+export interface LocalByokConfig {
+  provider: ByokProviderId;
+  model: string;
+  isCustomModel: boolean;
+  apiKey: string;
+  updated_at: string;
+}
+
+export interface ByokTestResult {
+  ok: boolean;
+  provider: ByokProviderId;
+  model: string;
+  latency_ms: number;
+  status_code?: number;
+  error?: string;
+}
