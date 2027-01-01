@@ -167,7 +167,7 @@ export default function NewLecture() {
 
   return (
     <div className="relative mx-auto max-w-3xl px-4 py-10 sm:px-8 sm:py-14">
-      <div className="bg-grid pointer-events-none absolute inset-x-0 top-0 -z-10 h-80 [mask-image:radial-gradient(ellipse_at_top,black,transparent_70%)]" />
+      <div className="bg-grid pointer-events-none absolute inset-x-0 top-0 -z-10 h-80 mask-[radial-gradient(ellipse_at_top,black,transparent_70%)]" />
 
       <AnimatePresence mode="wait">
         {running ? (
@@ -240,7 +240,7 @@ export default function NewLecture() {
                     Options <ChevronDown className={cn('size-3.5 transition-transform', showDetails && 'rotate-180')} />
                   </button>
                   <label className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-full px-3 text-[13px] text-muted hover:bg-surface-2">
-                    <input type="checkbox" checked={exportPdf} onChange={(e) => setExportPdf(e.target.checked)} className="size-3.5 accent-[var(--primary)]" />
+                    <input type="checkbox" checked={exportPdf} onChange={(e) => setExportPdf(e.target.checked)} className="size-3.5 accent-primary" />
                     Make a PDF right away
                   </label>
                   <Button type="submit" className="ml-auto" disabled={!url.trim() || checkingCaptions}>
@@ -467,7 +467,7 @@ function ProcessingView({ step, mode, videoId }: { step: number; mode: Mode; vid
       </div>
 
       {/* Claude-style smoothly swapping stage task status */}
-      <div className="mt-7 min-h-[76px] w-full">
+      <div className="mt-7 min-h-19 w-full">
         <AnimatePresence mode="wait">
           <motion.div
             key={currentTask.stage}

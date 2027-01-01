@@ -5,6 +5,7 @@ import { connectDatabase } from './db.js';
 import { apiRouter } from './routes/api.js';
 import { authRouter } from './routes/auth.js';
 import { byokRouter } from './routes/byok.js';
+import { startKeepAlive } from './utils/keepAlive.js';
 
 const PORT = Number(process.env.PORT) || 5000;
 const CORS_ORIGIN = process.env.CORS_ORIGIN?.trim() || 'http://localhost:5173';
@@ -33,6 +34,7 @@ async function bootstrap() {
   const dbMode = await connectDatabase();
   app.listen(PORT, () => {
     console.log(`[server] Drew Backend listening on http://localhost:${PORT} (db=${dbMode})`);
+    startKeepAlive();
   });
 }
 
