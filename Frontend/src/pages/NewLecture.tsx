@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'motion/react';
-import { ArrowRight, Check, ChevronDown, FileJson, Link2, Sparkles, X } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Check, ChevronDown, FileJson, Link2, Loader2, Sparkles, X } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../api';
@@ -58,6 +58,8 @@ export default function NewLecture() {
   const [templates, setTemplates] = useState<TemplateMetadata[]>([]);
 
   const [running, setRunning] = useState<Mode | null>(null);
+  const [checkingCaptions, setCheckingCaptions] = useState(false);
+  const [noCaptionWarning, setNoCaptionWarning] = useState<{ url: string; reason?: string } | null>(null);
   const [step, setStep] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -83,19 +85,15 @@ export default function NewLecture() {
     navigate(`/lectures/${lectureId}`, { state: { exportError: exportError ?? undefined, fresh: true } });
   };
 
-  const submitYouTube = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!videoId) {
-      setError('Paste a full YouTube link, like https://www.youtube.com/watch?v=…');
-      return;
-    }
+  const startYouTubePipeline = async (ytUrl: string) => {
     setError(null);
+    setNoCaptionWarning(null);
     setRunning('youtube');
     // Refresh sidebar shortly after starting so the new YouTube job appears in Recent executions
     const pollTimer = setTimeout(() => void refreshLectures(), 1500);
     try {
       const res = await api.runFullPipeline({
-        youtubeUrl: url.trim(),
+        youtubeUrl: ytUrl,
         title: title.trim() || undefined,
         course: course.trim() || undefined,
         template_id: templateId === 'auto' ? undefined : templateId,
@@ -108,6 +106,31 @@ export default function NewLecture() {
       setRunning(null);
     } finally {
       clearTimeout(pollTimer);
+    }
+  };
+
+  const submitYouTube = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!videoId) {
+      setError('Paste a full YouTube link, like https://www.youtube.com/watch?v=…');
+      return;
+    }
+    const ytUrl = url.trim();
+    setError(null);
+    setCheckingCaptions(true);
+    try {
+      const check = await api.checkCaptions(ytUrl);
+      if (check.has_captions) {
+        setCheckingCaptions(false);
+        await startYouTubePipeline(ytUrl);
+        return;
+      }
+      // No captions available -> ask user before downloading audio & running Whisper
+      setNoCaptionWarning({ url: ytUrl, reason: check.reason });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not check captions for this video.');
+    } finally {
+      setCheckingCaptions(false);
     }
   };
 
@@ -220,8 +243,16 @@ export default function NewLecture() {
                     <input type="checkbox" checked={exportPdf} onChange={(e) => setExportPdf(e.target.checked)} className="size-3.5 accent-[var(--primary)]" />
                     Make a PDF right away
                   </label>
-                  <Button type="submit" className="ml-auto" disabled={!url.trim()}>
-                    Take notes <ArrowRight />
+                  <Button type="submit" className="ml-auto" disabled={!url.trim() || checkingCaptions}>
+                    {checkingCaptions ? (
+                      <>
+                        <Loader2 className="size-4 animate-spin" /> Checking transcript…
+                      </>
+                    ) : (
+                      <>
+                        Take notes <ArrowRight />
+                      </>
+                    )}
                   </Button>
                 </div>
 
@@ -324,6 +355,58 @@ export default function NewLecture() {
               </AnimatePresence>
             </div>
           </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* No-transcript confirmation dialog */}
+      <AnimatePresence>
+        {noCaptionWarning && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="no-caption-title">
+            <motion.div
+              className="fixed inset-0 bg-black/45 backdrop-blur-sm"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setNoCaptionWarning(null)}
+            />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 10 }}
+              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+              className="relative z-10 w-full max-w-md rounded-2xl border border-border bg-surface p-6 shadow-2xl"
+            >
+              <div className="flex items-start gap-3.5">
+                <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-highlight text-highlight-ink">
+                  <AlertTriangle className="size-5" />
+                </span>
+                <div className="min-w-0">
+                  <h2 id="no-caption-title" className="text-lg font-semibold tracking-tight">
+                    No transcript found
+                  </h2>
+                  <p className="mt-1.5 text-sm leading-relaxed text-muted">
+                    This video doesn&apos;t have captions available. To take notes, we&apos;ll need to{' '}
+                    <span className="font-medium text-foreground">download the audio and transcribe it locally</span>{' '}
+                    using Whisper, which takes longer depending on the video length.
+                  </p>
+                  <p className="mt-3 text-sm font-medium text-foreground">
+                    Do you want to continue?
+                  </p>
+                </div>
+              </div>
+              <div className="mt-6 flex items-center justify-end gap-2">
+                <Button type="button" variant="secondary" onClick={() => setNoCaptionWarning(null)}>
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  onClick={() => void startYouTubePipeline(noCaptionWarning.url)}
+                >
+                  Continue &amp; transcribe <ArrowRight />
+                </Button>
+              </div>
+            </motion.div>
+          </div>
         )}
       </AnimatePresence>
     </div>

@@ -4,74 +4,136 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>{{title}} — Cornell Notes</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=Oswald:wght@400..700&family=Poppins:ital,wght@0,400..700;1,400..700&display=swap" rel="stylesheet" />
   <style>{{{inline_css}}}</style>
 </head>
 <body>
-  <div class="sheet">
-    <header class="doc-header">
-      <div class="header-top">
-        <span class="course-pill">{{metadata.course}}</span>
-        <span class="template-tag">Cornell Notes</span>
-      </div>
-      <h1 class="doc-title">{{title}}</h1>
-      <div class="doc-meta">
-        <span>Date: <strong>{{metadata.date}}</strong></span>
-        <span>Duration: <strong>{{metadata.duration_min}} min</strong></span>
-        <span>Pages: <strong>{{metadata.page_count}}</strong></span>
-        <span>Sections: <strong>{{stats.section_count}}</strong></span>
-      </div>
-    </header>
-
-    <nav class="toc" aria-label="Table of Contents">
-      <h2 class="toc-title">Contents</h2>
-      <ol class="toc-list">
-        {{#each toc}}
-        <li>
-          <a href="#{{anchor}}">{{heading}}</a>
-          <span class="toc-meta">{{#if citation}}{{citation}} · {{/if}}p. {{page_estimate}}</span>
-        </li>
-        {{/each}}
-      </ol>
-    </nav>
-
-    <main class="cornell-board">
-      <div class="cornell-col-headers" aria-hidden="true">
-        <div class="cue-col-label">Cues &amp; Timestamps</div>
-        <div class="notes-col-label">Lecture Notes</div>
-      </div>
-
-      {{#each rendered_sections}}
-      <section id="{{anchor}}" class="note-section cornell-row type-{{type}}">
-        <div class="cue-column">
-          <div class="type-chip chip-{{type}}">{{type_label}}</div>
-          {{#if citation}}
-            {{#if citation_anchor}}
-            <a class="citation-badge" href="#{{citation_anchor}}">⏱ {{citation}} ↗</a>
-            {{else}}
-            <span class="citation-badge">⏱ {{citation}}</span>
-            {{/if}}
-          {{/if}}
-          {{#if has_callout}}
-          <div class="callout-badge">★ {{callout}}</div>
-          {{/if}}
-        </div>
-
-        <div class="notes-column">
-          <h2 class="section-heading">{{heading}}</h2>
-          <div class="section-body">
-            {{{html}}}
+  <main class="cornell-deck">
+    <!-- Hidden TOC anchors for Stage D anchor-integrity checks -->
+    {{#each cornell_pages}}
+    <section class="cornell-page{{#if is_last}} is-last{{/if}}" aria-label="Cornell Notes Page {{page_number}}">
+      <!-- Top Bar: circled page number left, Page No. + Date right -->
+      <header class="page-header">
+        <div class="header-left">
+          <span class="page-number-badge">{{circled_page}}</span>
+          <div class="header-title-group">
+            <h1 class="doc-title">{{../title}}</h1>
+            <span class="course-label">{{../metadata.course}} · Cornell Notes</span>
           </div>
         </div>
-      </section>
-      {{/each}}
-    </main>
+        <div class="header-right">
+          <div class="meta-field">
+            <span class="meta-label">Page No.</span>
+            <span class="meta-value">{{page_number}}</span>
+          </div>
+          <div class="meta-field">
+            <span class="meta-label">Date</span>
+            <span class="meta-value">{{../metadata.date}}</span>
+          </div>
+        </div>
+      </header>
+
+      <!-- Two-Column Cornell Body -->
+      <div class="cornell-body">
+        <div class="col-heading-row" aria-hidden="true">
+          <div class="cue-col-heading">Cue Column</div>
+          <div class="notes-col-heading">Notes Column</div>
+        </div>
+
+        {{#each entries}}
+        <article id="{{anchor}}" class="note-section cornell-pair type-{{type}}">
+          <!-- Left: Recall-trigger cue column -->
+          <div class="cue-column">
+            <div class="cue-top">
+              <span class="circled-num">{{circled_num}}</span>
+              <span class="cue-text">{{cue}}</span>
+            </div>
+            <div class="cue-meta">
+              <span class="type-chip chip-{{type}}">{{type_label}}</span>
+              {{#if citation}}
+                {{#if citation_anchor}}
+                <a class="citation-badge" href="#{{citation_anchor}}">{{citation}}</a>
+                {{else}}
+                <span class="citation-badge">{{citation}}</span>
+                {{/if}}
+              {{/if}}
+              {{#if has_callout}}
+              <span class="callout-badge">{{callout}}</span>
+              {{/if}}
+            </div>
+          </div>
+
+          <!-- Right: Dense verbatim notes inside rounded cloud box -->
+          <div class="notes-column">
+            <div class="cloud-box">
+              <h2 class="section-heading">{{heading}}</h2>
+              <div class="section-body">
+                {{#if has_structured_bullets}}
+                  {{#if bullets.length}}
+                  <ul class="notes-list">
+                    {{#each bullets}}
+                    <li>
+                      {{{text_html}}}
+                      {{#if is_uncertain}}<span class="uncertain-tag">(unclear in source)</span>{{/if}}
+                    </li>
+                    {{/each}}
+                  </ul>
+                  {{/if}}
+
+                  {{#if has_adv_dis}}
+                  <div class="adv-dis-block">
+                    {{#each adv_dis_lines}}
+                    <div class="adv-dis-line is-{{kind}}">{{{text_html}}}</div>
+                    {{/each}}
+                  </div>
+                  {{/if}}
+
+                  {{#if has_diagram}}
+                    {{#each diagram_descriptions}}
+                    <div class="diagram-placeholder">[diagram: {{this}}]</div>
+                    {{/each}}
+                  {{/if}}
+                {{else}}
+                  {{{fallback_html}}}
+                {{/if}}
+              </div>
+            </div>
+          </div>
+        </article>
+        {{/each}}
+      </div>
+
+      <!-- Bottom Summary Strip: topic names only (zero invented prose) -->
+      <footer class="summary-strip">
+        <span class="summary-label">Summary:</span>
+        <span class="summary-topics">{{summary_topics}}</span>
+      </footer>
+    </section>
+    {{/each}}
 
     {{#if has_glossary}}
-    <section class="glossary-block" aria-label="Key Terms Glossary">
-      <h2 class="glossary-title">Key Terms &amp; Definitions</h2>
+    <section class="cornell-page is-last glossary-sheet" aria-label="Key Terms Glossary">
+      <header class="page-header">
+        <div class="header-left">
+          <span class="page-number-badge">G</span>
+          <div class="header-title-group">
+            <h1 class="doc-title">Key Terms &amp; Glossary</h1>
+            <span class="course-label">{{title}} · {{metadata.course}}</span>
+          </div>
+        </div>
+        <div class="header-right">
+          <div class="meta-field">
+            <span class="meta-label">Date</span>
+            <span class="meta-value">{{metadata.date}}</span>
+          </div>
+        </div>
+      </header>
+
       <div class="glossary-grid">
         {{#each glossary_sorted}}
-        <article id="{{anchor}}" class="glossary-card">
+        <article id="{{anchor}}" class="cloud-box glossary-card">
           <div class="glossary-card-head">
             <h3>{{term}}</h3>
             <span class="first-seen">{{first_seen}}</span>
@@ -80,24 +142,24 @@
         </article>
         {{/each}}
       </div>
+
+      {{#if has_visible_revision_notes}}
+      <div class="cloud-box revision-appendix">
+        <h3 class="revision-title">Revision Notes</h3>
+        <ul>
+          {{#each visible_revision_notes}}
+          <li>{{this}}</li>
+          {{/each}}
+        </ul>
+      </div>
+      {{/if}}
+
+      <footer class="summary-strip">
+        <span class="summary-label">Summary:</span>
+        <span class="summary-topics">{{stats.glossary_count}} indexed terms</span>
+      </footer>
     </section>
     {{/if}}
-
-    {{#if has_visible_revision_notes}}
-    <section class="revision-appendix" aria-label="Revision History">
-      <h2>Revision Notes</h2>
-      <ul>
-        {{#each visible_revision_notes}}
-        <li>{{this}}</li>
-        {{/each}}
-      </ul>
-    </section>
-    {{/if}}
-
-    <footer class="doc-footer">
-      <span>{{metadata.course}} · {{title}}</span>
-      <span>Rendered with Cornell Template</span>
-    </footer>
-  </div>
+  </main>
 </body>
 </html>

@@ -83,6 +83,60 @@ export async function fetchTranscriptViaPython(
   });
 }
 
+export interface CaptionCheckResult {
+  has_captions: boolean;
+  video_id: string;
+  language?: string;
+  segment_count?: number;
+  duration_seconds?: number;
+  reason?: string;
+}
+
+/**
+ * Fast caption-availability probe (zero audio download, zero Whisper ASR).
+ */
+export async function checkCaptionsViaPython(youtubeUrl: string): Promise<CaptionCheckResult> {
+  const pythonBin = process.env.PYTHON_BIN?.trim() || 'python';
+  const pipelineDir = path.resolve(
+    process.env.TRANSCRIPT_PIPELINE_DIR?.trim() || path.resolve(__dirname, '../../../Transcript-Pipeline')
+  );
+  const mainScript = path.join(pipelineDir, 'main.py');
+
+  return new Promise<CaptionCheckResult>((resolve, reject) => {
+    const child = spawn(pythonBin, [mainScript, youtubeUrl, '--check-captions-only'], {
+      cwd: pipelineDir,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+    });
+
+    let stdout = '';
+    let stderr = '';
+
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdout += chunk.toString('utf-8');
+    });
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString('utf-8');
+    });
+
+    child.on('error', (err) => {
+      reject(new Error(`Failed to launch Python caption check (${pythonBin}): ${err.message}`));
+    });
+
+    child.on('close', (code) => {
+      if (code !== 0) {
+        reject(new Error(stderr.trim() || `Caption check exited with code ${code}.`));
+        return;
+      }
+      try {
+        resolve(JSON.parse(stdout) as CaptionCheckResult);
+      } catch (err) {
+        reject(new Error(`Failed to parse caption check output: ${String(err)}`));
+      }
+    });
+  });
+}
+
 /**
  * Convert Transcript-PRD output schema (`start`, `end`, `text`)
  * to Module 1 input contract (`start`, `duration`, `text`).

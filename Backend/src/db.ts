@@ -5,7 +5,7 @@ import {
   type PipelineJobRecord,
   type PipelineJobSummary,
 } from './models/pipelineJobModel.js';
-import { UserModel, type StoredUser } from './models/userModel.js';
+import { UserModel, type StoredUser, type UserAiSettings } from './models/userModel.js';
 import type { ExportRecord } from './modules/renderer/types.js';
 
 let usingMongo = false;
@@ -75,6 +75,26 @@ export async function findUserById(id: string): Promise<StoredUser | null> {
     return (doc as unknown as StoredUser) ?? null;
   }
   return memoryUsers.get(id) ?? null;
+}
+
+export async function updateUserAiSettings(
+  userId: string,
+  aiSettings: UserAiSettings | null
+): Promise<StoredUser | null> {
+  const updated_at = new Date().toISOString();
+  if (usingMongo) {
+    const doc = await UserModel.findOneAndUpdate(
+      { id: userId },
+      { $set: { aiSettings, updated_at } },
+      { new: true, lean: true }
+    );
+    return (doc as unknown as StoredUser) ?? null;
+  }
+  const existing = memoryUsers.get(userId);
+  if (!existing) return null;
+  const next: StoredUser = { ...existing, aiSettings, updated_at };
+  memoryUsers.set(userId, next);
+  return next;
 }
 
 /* ==============================

@@ -1,6 +1,7 @@
-import { type LLMProvider } from './llmProvider.js';
-import { type DualMemoryStore } from './stages/stage3Retrieve.js';
+import { RetryableLLMError, formatPreviousPageSummary, normalizeWorkerBlocksResponse, type LLMProvider } from './llmProvider.js';
 import { type BoundaryEvaluationLog, type CorrectionRecord, type DriftReport, type LectureInput, type LecturePage, type NoteTakerConfig, type NoteTakerResult, type StageCostLog, type StrippedCitationLog, type TimestampConfidence } from './types.js';
+import type { WorkerPageOutput } from './workerTypes.js';
+import type { DualMemoryStore } from './stages/stage3Retrieve.js';
 export interface PipelineCheckpointState {
     video_id: string;
     title: string;
@@ -18,6 +19,7 @@ export interface PipelineCheckpointState {
     drift_reports: DriftReport[];
     cost_summary: StageCostLog[];
     concept_counter: number;
+    worker_outputs?: WorkerPageOutput[];
 }
 export interface RunNoteTakerOptions {
     config?: Partial<NoteTakerConfig>;
@@ -27,14 +29,27 @@ export interface RunNoteTakerOptions {
     onCheckpoint?: (state: PipelineCheckpointState) => Promise<void>;
 }
 /**
- * Module 1 Orchestrator: Incremental, Context-Aware Lecture Note-Taker (Stages 0–7).
- * Supports per-page checkpointing and resuming from a saved `PipelineCheckpointState`.
- * Emits both full audit state AND the decoupled Module 2 Render Document.
+ * Token-Optimized Module 1 Orchestrator:
+ *   1. Stage 0 Ingest + Stage 1 Segmentation (100% zero-LLM)
+ *   2. Checkpoint: pages committed
+ *   3. Batch Context Prep (zero-LLM, all pages at once)
+ *   4. Parallel Map Workers (bounded concurrency, Notes-Prompt.txt verbatim)
+ *      + Conditional Diagram Specialist (flagged pages only)
+ *      + Streaming per-page checkpoint as each worker lands
+ *   5. Structured Reduce — one programmatic pass (zero-LLM merge, dedupe, supersede)
+ *      + Conditional Batched Conflict Resolver (one call for all conflicts)
+ *   6. Drift Audit — Lite (zero-LLM embedding overlap)
+ *      + Conditional Drift Escalation (low-overlap spans only)
+ *   7. Export Compiler -> strict RenderDocument JSON (zero-LLM)
  */
 export declare function runNoteTakerPipeline(rawInput: LectureInput | null, options?: RunNoteTakerOptions): Promise<NoteTakerResult>;
 export * from './types.js';
-export { RetryableLLMError, formatPreviousPageSummary } from './llmProvider.js';
+export * from './workerTypes.js';
+export { RetryableLLMError, formatPreviousPageSummary, normalizeWorkerBlocksResponse };
 export { compileRenderDocument } from './exportCompiler.js';
+export { runBatchContextPrep } from './stages/batchContextPrep.js';
+export { runParallelMapWorkers } from './stages/parallelMapWorkers.js';
+export { runStructuredReduce } from './stages/structuredReduce.js';
 export { runStage0Ingest } from './stages/stage0Ingest.js';
 export { runStage1Segmentation } from './stages/stage1Segment.js';
 export { runStage2CorrectionPreScan } from './stages/stage2CorrectionScan.js';

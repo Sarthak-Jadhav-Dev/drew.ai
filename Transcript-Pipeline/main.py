@@ -8,6 +8,7 @@ import logging
 import sys
 from pathlib import Path
 
+from src.extractor import extract_video_id, fetch_youtube_captions
 from src.pipeline import get_transcript
 
 
@@ -38,6 +39,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Skip Step 1 caption extraction and run Step 2 local ASR directly.",
     )
     parser.add_argument(
+        "--check-captions-only",
+        action="store_true",
+        help="Check if English YouTube captions exist without downloading audio or running Whisper.",
+    )
+    parser.add_argument(
         "--verbose",
         action="store_true",
         help="Enable INFO-level logging on stderr.",
@@ -54,6 +60,37 @@ def main(argv: list[str] | None = None) -> int:
         format="%(levelname)s %(name)s: %(message)s",
         stream=sys.stderr,
     )
+
+    if args.check_captions_only:
+        try:
+            video_id = extract_video_id(args.url)
+        except ValueError as exc:
+            print(f"ERROR (invalid input): {exc}", file=sys.stderr)
+            return 2
+        try:
+            captions = fetch_youtube_captions(video_id)
+            print(
+                json.dumps(
+                    {
+                        "has_captions": True,
+                        "video_id": video_id,
+                        "language": captions.language,
+                        "segment_count": len(captions.segments),
+                        "duration_seconds": captions.duration_seconds,
+                    }
+                )
+            )
+        except Exception as exc:
+            print(
+                json.dumps(
+                    {
+                        "has_captions": False,
+                        "video_id": video_id,
+                        "reason": str(exc),
+                    }
+                )
+            )
+        return 0
 
     try:
         result = get_transcript(

@@ -108,12 +108,47 @@ export interface SortedGlossaryEntry {
   first_seen: string;
 }
 
+export interface CornellNoteEntry {
+  anchor: string;
+  circled_num: string;
+  heading: string;
+  cue: string;
+  type: RenderSectionType;
+  type_label: string;
+  citation: string | null;
+  citation_anchor: string | null;
+  callout: string | null;
+  has_callout: boolean;
+  bullets: Array<{
+    text_html: string;
+    is_uncertain: boolean;
+  }>;
+  adv_dis_lines: Array<{
+    kind: 'adv' | 'dis';
+    text_html: string;
+  }>;
+  has_adv_dis: boolean;
+  diagram_descriptions: string[];
+  has_diagram: boolean;
+  fallback_html: string;
+  has_structured_bullets: boolean;
+}
+
+export interface CornellPageGroup {
+  page_number: number;
+  circled_page: string;
+  entries: CornellNoteEntry[];
+  summary_topics: string;
+  is_last: boolean;
+}
+
 export interface TemplateContext {
   template_id: TemplateId;
   title: string;
   metadata: RenderDocument['metadata'];
   toc: TocEntry[];
   rendered_sections: RenderedSection[];
+  cornell_pages: CornellPageGroup[];
   glossary_sorted: SortedGlossaryEntry[];
   has_glossary: boolean;
   visible_revision_notes: string[];

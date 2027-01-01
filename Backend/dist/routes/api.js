@@ -7,7 +7,8 @@ import { appendLectureExport, deletePipelineJob, findResumableJobByVideoId, getD
 import { requireAuth } from '../middleware/auth.js';
 import { LectureInputSchema, RetryableLLMError, runNoteTakerPipeline, } from '../modules/note-taker/index.js';
 import { LayoutQAError, RenderValidationError, TEMPLATE_LIBRARY, TemplateIdSchema, listExportsForLecture, previewRenderedLecture, renderLectureToPdf, runStageASelectTemplate, } from '../modules/renderer/index.js';
-import { fetchTranscriptViaPython, normalizeToLectureInput, } from '../services/transcriptClient.js';
+import { checkCaptionsViaPython, fetchTranscriptViaPython, normalizeToLectureInput, } from '../services/transcriptClient.js';
+import { summary, track } from '../utils/stageTimer.js';
 export const apiRouter = Router();
 const EXPORTS_DIR = () => path.resolve(process.env.EXPORTS_DIR?.trim() || './exports');
 /** Built-in rich Calculus lecture sample so users can explore Stages 0–7 & Stages A–E immediately. */
@@ -78,6 +79,25 @@ const TranscribeBodySchema = z.object({
     model: z.string().optional(),
     forceFallback: z.boolean().optional(),
     runNoteTaker: z.boolean().optional().default(true),
+});
+/**
+ * Fast caption check before running the full pipeline (avoids silent audio download).
+ */
+apiRouter.post('/transcripts/check', requireAuth, async (req, res) => {
+    const parsed = z.object({ url: z.string().url('A valid YouTube URL is required.') }).safeParse(req.body);
+    if (!parsed.success) {
+        res.status(400).json({ error: 'A valid YouTube URL is required.' });
+        return;
+    }
+    try {
+        const result = await checkCaptionsViaPython(parsed.data.url);
+        res.json(result);
+    }
+    catch (err) {
+        res.status(502).json({
+            error: err instanceof Error ? err.message : 'Caption check failed.',
+        });
+    }
 });
 /**
  * Step 1 (Transcript-PRD via Python) -> optionally immediately run Module 1 Note-Taker.
@@ -224,6 +244,7 @@ apiRouter.post('/pipeline/run', requireAuth, async (req, res) => {
                 drift_reports: activeJob.drift_reports,
                 cost_summary: activeJob.cost_summary,
                 concept_counter: activeJob.concept_counter,
+                worker_outputs: activeJob.worker_outputs ?? [],
             };
             result = await runNoteTakerPipeline(null, {
                 config: req.body?.config,
@@ -279,10 +300,10 @@ apiRouter.post('/pipeline/run', requireAuth, async (req, res) => {
                     updated_at: now,
                 };
                 await savePipelineJob(activeJob);
-                const transcript = await fetchTranscriptViaPython(ytUrl, {
+                const transcript = await track('transcript_extraction', () => fetchTranscriptViaPython(ytUrl, {
                     model: req.body?.model,
                     forceFallback: Boolean(req.body?.forceFallback),
-                });
+                }));
                 lectureInput = normalizeToLectureInput(transcript, resolvedTitle, req.body?.course);
                 transcriptSource = transcript.source;
                 activeJob.video_id = lectureInput.video_id;
@@ -362,10 +383,10 @@ apiRouter.post('/pipeline/run', requireAuth, async (req, res) => {
         let exportError = null;
         if (exportPdf) {
             try {
-                const record = await renderLectureToPdf(lecture.render_document, {
+                const record = await track('pdf_rendering', () => renderLectureToPdf(lecture.render_document, {
                     templateId: preview.selection.template_id,
                     exportsDir: EXPORTS_DIR(),
-                });
+                }));
                 await appendLectureExport(lecture.id, userId, record);
                 lecture.exports.unshift(record);
                 pdfExport = {
@@ -417,6 +438,9 @@ apiRouter.post('/pipeline/run', requireAuth, async (req, res) => {
             last_committed_page: activeJob?.last_committed_page ?? 0,
             total_pages: activeJob?.total_pages ?? 0,
         });
+    }
+    finally {
+        summary();
     }
 });
 /**
@@ -568,6 +592,7 @@ async function applyCheckpointToJob(job, state) {
     job.drift_reports = state.drift_reports;
     job.cost_summary = state.cost_summary;
     job.concept_counter = state.concept_counter;
+    job.worker_outputs = state.worker_outputs ?? [];
     job.status = 'running';
     return savePipelineJob(job);
 }
@@ -724,6 +749,7 @@ apiRouter.post('/pipeline/jobs/:jobId/resume', requireAuth, async (req, res) => 
         drift_reports: job.drift_reports,
         cost_summary: job.cost_summary,
         concept_counter: job.concept_counter,
+        worker_outputs: job.worker_outputs ?? [],
     };
     try {
         const result = await runNoteTakerPipeline(null, {

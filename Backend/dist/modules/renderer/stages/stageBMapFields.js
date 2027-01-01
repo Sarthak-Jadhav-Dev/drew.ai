@@ -1,5 +1,68 @@
 import { marked } from 'marked';
 import sanitizeHtml from 'sanitize-html';
+const CIRCLED_NUMS = [
+    '①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩',
+    '⑪', '⑫', '⑬', '⑭', '⑮', '⑯', '⑰', '⑱', '⑲', '⑳',
+];
+function toCircledNum(n) {
+    return CIRCLED_NUMS[n - 1] ?? `(${n})`;
+}
+/**
+ * Deterministic verbatim parser for Cornell layout features (PDF Generator.txt):
+ * - Separates explicit Adv:/Dis: lines into `.adv-dis-block`
+ * - Separates `> **Diagram:** ...` into `.diagram-placeholder`
+ * - Flags `[uncertain]` with `(unclear in source)`
+ * - Never alters, shortens, or rephrases any note wording or `→` arrows.
+ */
+function parseCornellContent(markdown) {
+    const bullets = [];
+    const adv_dis_lines = [];
+    const diagram_descriptions = [];
+    for (const rawLine of markdown.split('\n')) {
+        const line = rawLine.trim();
+        if (!line)
+            continue;
+        // Diagram placeholder line (`> **Diagram:** ...` or `[diagram: ...]`)
+        const diagMatch = line.match(/^>\s*\*\*Diagram:\*\*\s*(.+)$/i) ??
+            line.match(/^\[diagram:\s*(.+)\]$/i);
+        if (diagMatch?.[1]) {
+            diagram_descriptions.push(diagMatch[1].trim());
+            continue;
+        }
+        if (/^>\s*\*(?:Elements|Flow):\*/i.test(line)) {
+            // Keep elements/flow verbatim inside the preceding diagram description
+            const extra = line.replace(/^>\s*/, '').replace(/\*/g, '').trim();
+            if (diagram_descriptions.length > 0) {
+                diagram_descriptions[diagram_descriptions.length - 1] += ` — ${extra}`;
+            }
+            continue;
+        }
+        let cleaned = line.replace(/^[-•]\s+/, '').replace(/^>\s+/, '').trim();
+        if (!cleaned)
+            continue;
+        const isUncertain = /\[uncertain\]|\(unclear in source\)/i.test(cleaned);
+        cleaned = cleaned.replace(/\s*\[uncertain\]\s*/gi, ' ').replace(/\s*\(unclear in source\)\s*/gi, ' ').trim();
+        if (/^(?:Adv|Advantage|Advantages)\s*[:→-]/i.test(cleaned)) {
+            adv_dis_lines.push({
+                kind: 'adv',
+                text_html: sanitizeHtml(marked.parseInline(cleaned, { async: false }), SANITIZE_OPTIONS),
+            });
+            continue;
+        }
+        if (/^(?:Dis|Disadvantage|Disadvantages)\s*[:→-]/i.test(cleaned)) {
+            adv_dis_lines.push({
+                kind: 'dis',
+                text_html: sanitizeHtml(marked.parseInline(cleaned, { async: false }), SANITIZE_OPTIONS),
+            });
+            continue;
+        }
+        bullets.push({
+            text_html: sanitizeHtml(marked.parseInline(cleaned, { async: false }), SANITIZE_OPTIONS),
+            is_uncertain: isUncertain,
+        });
+    }
+    return { bullets, adv_dis_lines, diagram_descriptions };
+}
 marked.setOptions({
     gfm: true,
     breaks: true,
@@ -120,6 +183,65 @@ export function runStageBMapFields(document, templateId) {
             is_continuation: sec.type === 'continuation',
         });
     });
+    // Build paginated Cornell sheets following Prompts/PDF Generator.txt (CSS-only page breaks)
+    const cornellEntries = document.sections.map((sec, idx) => {
+        const rendered = renderedSections[idx];
+        const parsed = parseCornellContent(sec.content_markdown);
+        return {
+            anchor: rendered.anchor,
+            circled_num: toCircledNum(idx + 1),
+            heading: sec.heading,
+            cue: sec.heading,
+            type: sec.type,
+            type_label: TYPE_LABELS[sec.type],
+            citation: rendered.citation,
+            citation_anchor: rendered.citation_anchor,
+            callout: rendered.callout,
+            has_callout: rendered.has_callout,
+            bullets: parsed.bullets,
+            adv_dis_lines: parsed.adv_dis_lines,
+            has_adv_dis: parsed.adv_dis_lines.length > 0,
+            diagram_descriptions: parsed.diagram_descriptions,
+            has_diagram: parsed.diagram_descriptions.length > 0,
+            fallback_html: rendered.html,
+            has_structured_bullets: parsed.bullets.length > 0 ||
+                parsed.adv_dis_lines.length > 0 ||
+                parsed.diagram_descriptions.length > 0,
+        };
+    });
+    // Pack cue+notes blocks into A4-sized pages without ever splitting a cue from its notes
+    const cornellPages = [];
+    const maxLinesPerPage = 24;
+    let currentEntries = [];
+    let currentWeight = 0;
+    for (const entry of cornellEntries) {
+        const weight = 2 +
+            entry.bullets.length +
+            entry.adv_dis_lines.length +
+            (entry.has_diagram ? 3 : 0);
+        if (currentEntries.length > 0 && currentWeight + weight > maxLinesPerPage) {
+            cornellPages.push({
+                page_number: cornellPages.length + 1,
+                circled_page: toCircledNum(cornellPages.length + 1),
+                entries: currentEntries,
+                summary_topics: currentEntries.map((e) => e.heading).join(' · '),
+                is_last: false,
+            });
+            currentEntries = [];
+            currentWeight = 0;
+        }
+        currentEntries.push(entry);
+        currentWeight += weight;
+    }
+    if (currentEntries.length > 0) {
+        cornellPages.push({
+            page_number: cornellPages.length + 1,
+            circled_page: toCircledNum(cornellPages.length + 1),
+            entries: currentEntries,
+            summary_topics: currentEntries.map((e) => e.heading).join(' · '),
+            is_last: true,
+        });
+    }
     // Contract rule: revision_notes with visible: false MUST NEVER appear in the rendered PDF body.
     const visibleRevisionNotes = document.revision_notes
         .filter((rn) => rn.visible === true)
@@ -130,6 +252,7 @@ export function runStageBMapFields(document, templateId) {
         metadata: document.metadata,
         toc,
         rendered_sections: renderedSections,
+        cornell_pages: cornellPages,
         glossary_sorted: glossarySorted,
         has_glossary: glossarySorted.length > 0,
         visible_revision_notes: visibleRevisionNotes,

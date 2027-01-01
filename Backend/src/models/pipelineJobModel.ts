@@ -12,6 +12,8 @@ import type {
   TimestampConfidence,
 } from '../modules/note-taker/types.js';
 
+import type { WorkerPageOutput } from '../modules/note-taker/workerTypes.js';
+
 export type PipelineJobStatus = 'queued' | 'running' | 'paused' | 'failed' | 'completed';
 
 export interface PipelineJobError {
@@ -49,6 +51,7 @@ export interface PipelineJobRecord {
   drift_reports: DriftReport[];
   cost_summary: StageCostLog[];
   concept_counter: number;
+  worker_outputs?: WorkerPageOutput[];
   lecture_id: string | null;
   last_error: PipelineJobError | null;
   created_at: string;
@@ -99,6 +102,7 @@ const PipelineJobSchema = new Schema(
     drift_reports: { type: Schema.Types.Mixed, default: [] },
     cost_summary: { type: Schema.Types.Mixed, default: [] },
     concept_counter: { type: Number, default: 0 },
+    worker_outputs: { type: Schema.Types.Mixed, default: [] },
     lecture_id: { type: String, default: null },
     last_error: { type: Schema.Types.Mixed, default: null },
     created_at: { type: String, required: true },

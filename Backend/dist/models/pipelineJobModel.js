@@ -27,6 +27,7 @@ const PipelineJobSchema = new Schema({
     drift_reports: { type: Schema.Types.Mixed, default: [] },
     cost_summary: { type: Schema.Types.Mixed, default: [] },
     concept_counter: { type: Number, default: 0 },
+    worker_outputs: { type: Schema.Types.Mixed, default: [] },
     lecture_id: { type: String, default: null },
     last_error: { type: Schema.Types.Mixed, default: null },
     created_at: { type: String, required: true },

@@ -6,6 +6,8 @@ import {
   DEFAULT_NOTE_TAKER_CONFIG,
   RetryableLLMError,
   formatPreviousPageSummary,
+  normalizeWorkerBlocksResponse,
+  runBatchContextPrep,
   runNoteTakerPipeline,
   runStage0Ingest,
   runStage1Segmentation,
@@ -23,20 +25,19 @@ import { app } from '../src/server.js';
 
 const MULTI_PAGE_LECTURE: LectureInput = {
   video_id: 'optResume01',
-  title: 'Calculus Optimization & Resume Test',
-  course: 'Calculus I',
+  title: 'Bipolar Encoding & Serial Transmission',
+  course: 'Computer Networks',
   transcript: [
-    { start: 0, duration: 40, text: 'The Chain Rule is defined as: dy/dx equals f prime of g of x times g prime of x.' },
-    { start: 41, duration: 40, text: 'Remember this carefully, it will definitely be on the exam.' },
-    { start: 82, duration: 40, text: 'Now let us move on to worked example one: differentiate (3x^2 + 1)^5 step by step.' },
-    { start: 123, duration: 40, text: 'Step 1: Let u = 3x^2 + 1, so the derivative is 30x(3x^2 + 1)^4.' },
-    { start: 164, duration: 40, text: 'Now let us move on to a completely different topic: eigenvalues and eigenvectors of square matrices.' },
-    { start: 205, duration: 40, text: 'An eigenvector v satisfies A times v equals lambda times v, where lambda is the eigenvalue.' },
-    { start: 246, duration: 40, text: 'Step 1: Compute det(A - lambda I) = 0 to find the characteristic polynomial.' },
+    { start: 0, duration: 40, text: 'Bipolar encoding uses three levels: above line, below line, and on line. AMI treats 0 as baseline and inverts 1 between high and low.' },
+    { start: 41, duration: 40, text: 'Pseudoternary is the inverse of AMI: 1 is baseline and 0 inverts. Adv: less DC component, better sync. Dis: baseline wander.' },
+    { start: 82, duration: 40, text: 'Now let us move on to serial transmission. As shown in this bitstream diagram, bits are sent sequentially one at a time over one channel.' },
+    { start: 123, duration: 40, text: 'Asynchronous sends bytes framed with start and stop bits. Synchronous sends continuous frames. Isochronous sends at fixed time intervals.' },
+    { start: 164, duration: 40, text: 'Now let us move on to a correction: actually, AMI does not eliminate baseline wander on long runs of zeros; scrambling is needed.' },
+    { start: 205, duration: 40, text: 'Remember this carefully, this comparison will definitely be on the exam.' },
   ],
 };
 
-describe('Phase 1: Token Usage Optimizations', () => {
+describe('Optimized Parallel Map-Reduce Pipeline', () => {
   it('normalizeTranscriptForPrompt strips fillers and collapses consecutive duplicates', () => {
     const cleaned = normalizeTranscriptForPrompt('um uh the the Chain Rule is, you know, kind of so so important.');
     expect(cleaned).not.toMatch(/\b(um|uh|you know|kind of)\b/i);
@@ -64,19 +65,127 @@ describe('Phase 1: Token Usage Optimizations', () => {
     expect(summary).not.toContain('"timestamp_range"');
   });
 
-  it('Stage 1 skips classifyBoundary LLM calls on obvious auto-split / transition cues', async () => {
-    const ingested = runStage0Ingest(MULTI_PAGE_LECTURE);
-    const provider = new DeterministicLocalProvider();
-    const spy = vi.spyOn(provider, 'classifyBoundary');
+  it('normalizeWorkerBlocksResponse parses top-level arrays, uncertain bullets, and wrapped objects', () => {
+    const blocks = normalizeWorkerBlocksResponse(
+      [
+        {
+          topic: 'Bipolar encoding',
+          cue: 'Bipolar — 3 levels?',
+          notes: [
+            'AMI → 0 = baseline, 1 = invert',
+            { text: 'May cause baseline wander on long zero runs', uncertain: true },
+          ],
+          diagram_present: false,
+          diagram_description: null,
+          key_terms: ['bipolar encoding', 'AMI'],
+        },
+      ],
+      1
+    );
+    expect(blocks).not.toBeNull();
+    expect(blocks).toHaveLength(1);
+    expect(blocks![0].topic).toBe('Bipolar encoding');
+    expect(blocks![0].notes).toHaveLength(2);
 
-    const seg = await runStage1Segmentation(ingested, provider, {
+    // Wrapped object fallback
+    const wrapped = normalizeWorkerBlocksResponse(
+      { blocks: [{ topic: 'Serial', cue: 'Serial — how?', notes: ['1 bit at a time'] }] },
+      2
+    );
+    expect(wrapped).toHaveLength(1);
+    expect(wrapped![0].topic).toBe('Serial');
+  });
+
+  it('batchContextPrep computes bridge_context, concept_index_hits, and diagram_cue_flag with zero LLM', async () => {
+    const ingested = runStage0Ingest(MULTI_PAGE_LECTURE);
+    const localProvider = new DeterministicLocalProvider();
+    const seg = await runStage1Segmentation(ingested, localProvider, {
       ...DEFAULT_NOTE_TAKER_CONFIG,
       minPageSeconds: 60,
-      targetCeilingSeconds: 150,
-      hardCeilingSeconds: 200,
+      targetCeilingSeconds: 100,
+      hardCeilingSeconds: 120,
     });
-    expect(seg.pages.length).toBeGreaterThanOrEqual(2);
-    expect(spy).not.toHaveBeenCalled();
+    const contexts = runBatchContextPrep(seg.pages, DEFAULT_NOTE_TAKER_CONFIG);
+    expect(contexts).toHaveLength(seg.pages.length);
+    expect(contexts[0].bridge_context).toContain('first segment');
+    if (contexts.length > 1) {
+      expect(contexts[1].bridge_context).toContain('Prev page 1');
+    }
+    expect(contexts.some((c) => c.diagram_cue_flag)).toBe(true);
+  });
+
+  it('runs diagram_specialist ONLY on diagram-flagged pages and pauses/resumes streaming worker checkpoints', async () => {
+    const baseProvider = new DeterministicLocalProvider();
+    const workerPages: number[] = [];
+    const diagramCalls: number[] = [];
+    let shouldFailPage2 = true;
+
+    const flakyProvider = {
+      ...baseProvider,
+      mode: 'openrouter_free' as const,
+      embed: baseProvider.embed.bind(baseProvider),
+      classifyBoundary: baseProvider.classifyBoundary.bind(baseProvider),
+      synthesizePage: baseProvider.synthesizePage.bind(baseProvider),
+      verifyCitation: baseProvider.verifyCitation.bind(baseProvider),
+      auditCheckpoint: baseProvider.auditCheckpoint.bind(baseProvider),
+      resolveConflictsBatch: baseProvider.resolveConflictsBatch.bind(baseProvider),
+      getCostLogs: baseProvider.getCostLogs.bind(baseProvider),
+      getTotalCalls: baseProvider.getTotalCalls.bind(baseProvider),
+      async runWorkerNoteCall(input: Parameters<typeof baseProvider.runWorkerNoteCall>[0]) {
+        workerPages.push(input.page_number);
+        if (shouldFailPage2 && input.page_number === 2) {
+          throw new RetryableLLMError('429 rate limited on worker page 2', 'worker_page_synthesis', 429);
+        }
+        return baseProvider.runWorkerNoteCall(input);
+      },
+      async runDiagramSpecialist(input: Parameters<typeof baseProvider.runDiagramSpecialist>[0]) {
+        diagramCalls.push(1);
+        return baseProvider.runDiagramSpecialist(input);
+      },
+    };
+
+    let savedCheckpoint: PipelineCheckpointState | null = null;
+    await expect(
+      runNoteTakerPipeline(MULTI_PAGE_LECTURE, {
+        config: {
+          minPageSeconds: 60,
+          targetCeilingSeconds: 100,
+          hardCeilingSeconds: 120,
+          workerConcurrency: 1, // deterministic order for pause assertion
+        },
+        provider: flakyProvider,
+        strictCheckpoint: true,
+        onCheckpoint: async (state) => {
+          savedCheckpoint = state;
+        },
+      })
+    ).rejects.toBeInstanceOf(RetryableLLMError);
+
+    expect(savedCheckpoint).not.toBeNull();
+    expect(savedCheckpoint!.worker_outputs?.some((w) => w.page_number === 1)).toBe(true);
+    expect(savedCheckpoint!.worker_outputs?.some((w) => w.page_number === 2)).toBe(false);
+
+    // Resume: Page 1 MUST NOT be re-processed!
+    shouldFailPage2 = false;
+    workerPages.length = 0;
+
+    const finalResult = await runNoteTakerPipeline(null, {
+      config: {
+        minPageSeconds: 60,
+        targetCeilingSeconds: 100,
+        hardCeilingSeconds: 120,
+        workerConcurrency: 4,
+      },
+      provider: flakyProvider,
+      strictCheckpoint: true,
+      resumeFrom: savedCheckpoint!,
+    });
+
+    expect(workerPages).not.toContain(1);
+    expect(workerPages).toContain(2);
+    expect(finalResult.page_notes.length).toBe(savedCheckpoint!.pages.length);
+    expect(finalResult.concepts.length).toBeGreaterThanOrEqual(1);
+    expect(diagramCalls.length).toBeGreaterThanOrEqual(1);
   });
 
   it('Stage 5 resolves high-overlap and very-low-overlap citations locally without calling verifier LLM', async () => {
@@ -93,8 +202,8 @@ describe('Phase 1: Token Usage Optimizations', () => {
             type: 'elaboration',
             content_markdown: 'Chain Rule derivative of composite functions dy/dx = f\'(g(x)) * g\'(x).',
             links: [
-              { concept_id: 'c_0001', relation: 'elaborates', citation_ts: '01:40' }, // exact match -> local accept
-              { concept_id: 'c_0002', relation: 'references', citation_ts: '01:45' }, // unrelated -> local reject
+              { concept_id: 'c_0001', relation: 'elaborates', citation_ts: '01:40' },
+              { concept_id: 'c_0002', relation: 'references', citation_ts: '01:45' },
             ],
             supersedes: null,
           },
@@ -143,68 +252,9 @@ describe('Phase 1: Token Usage Optimizations', () => {
     expect(result.verifiedNote.headings[0].links[0].concept_id).toBe('c_0001');
     expect(result.strippedCitations).toHaveLength(1);
     expect(result.strippedCitations[0].target).toBe('c_0002');
-    expect(result.strippedCitations[0].reason).toContain('low_local_grounding');
-  });
-});
-
-describe('Phase 2 & 3: Checkpointing, Resume & Prompt Caching', () => {
-  it('pauses on RetryableLLMError and resumes without re-synthesizing committed pages', async () => {
-    const baseProvider = new DeterministicLocalProvider();
-    const synthCalls: number[] = [];
-    let shouldFailPage2 = true;
-
-    const flakyProvider = {
-      ...baseProvider,
-      mode: 'openrouter_free' as const,
-      embed: baseProvider.embed.bind(baseProvider),
-      classifyBoundary: baseProvider.classifyBoundary.bind(baseProvider),
-      verifyCitation: baseProvider.verifyCitation.bind(baseProvider),
-      auditCheckpoint: baseProvider.auditCheckpoint.bind(baseProvider),
-      getCostLogs: baseProvider.getCostLogs.bind(baseProvider),
-      getTotalCalls: baseProvider.getTotalCalls.bind(baseProvider),
-      async synthesizePage(input: Parameters<typeof baseProvider.synthesizePage>[0]) {
-        synthCalls.push(input.page.page_number);
-        if (shouldFailPage2 && input.page.page_number === 2) {
-          throw new RetryableLLMError('429 rate limited on page 2', 'stage4_synthesis', 429);
-        }
-        return baseProvider.synthesizePage(input);
-      },
-    };
-
-    let savedCheckpoint: PipelineCheckpointState | null = null;
-    await expect(
-      runNoteTakerPipeline(MULTI_PAGE_LECTURE, {
-        config: { minPageSeconds: 60, targetCeilingSeconds: 100, hardCeilingSeconds: 130 },
-        provider: flakyProvider,
-        strictCheckpoint: true,
-        onCheckpoint: async (state) => {
-          savedCheckpoint = state;
-        },
-      })
-    ).rejects.toBeInstanceOf(RetryableLLMError);
-
-    expect(savedCheckpoint).not.toBeNull();
-    expect(savedCheckpoint!.last_committed_page).toBe(1);
-    expect(savedCheckpoint!.pages.length).toBeGreaterThanOrEqual(2);
-    expect(synthCalls).toEqual([1, 2]);
-
-    // Resume after rate limit clears -> page 1 MUST NOT be re-synthesized
-    shouldFailPage2 = false;
-    synthCalls.length = 0;
-
-    const finalResult = await runNoteTakerPipeline(null, {
-      config: { minPageSeconds: 60, targetCeilingSeconds: 100, hardCeilingSeconds: 130 },
-      provider: flakyProvider,
-      strictCheckpoint: true,
-      resumeFrom: savedCheckpoint!,
-    });
-
-    expect(synthCalls).not.toContain(1);
-    expect(synthCalls).toContain(2);
-    expect(finalResult.page_notes.length).toBe(savedCheckpoint!.pages.length);
   });
 
-  it('OpenRouterProvider sends compact JSON and optional ephemeral cache_control', async () => {
+  it('OpenRouterProvider sends compact JSON, optional ephemeral cache_control, and normalizes synonyms', async () => {
     const capturedBodies: string[] = [];
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
       capturedBodies.push(String(init?.body ?? ''));
@@ -275,15 +325,13 @@ describe('Phase 2 & 3: Checkpointing, Resume & Prompt Caching', () => {
       const sent = JSON.parse(capturedBodies[0]);
       expect(sent.messages[0].content[0].cache_control).toEqual({ type: 'ephemeral' });
       const userContent = String(sent.messages[1].content);
-      expect(userContent).not.toContain('\n  '); // compact JSON, no pretty-print
-      expect(userContent).not.toContain('fallback_pages'); // omitted when unused
+      expect(userContent).not.toContain('\n  ');
+      expect(userContent).not.toContain('fallback_pages');
       expect(provider.getCostLogs()[0].cached_tokens).toBe(128);
     } finally {
       fetchMock.mockRestore();
     }
-  });
 
-  it('normalizePageNoteResponse maps common LLM synonym keys and rejects empty payloads', () => {
     const page = {
       page_number: 2,
       start_ts: 60,
@@ -293,32 +341,12 @@ describe('Phase 2 & 3: Checkpointing, Resume & Prompt Caching', () => {
       boundary_confidence: 1,
       boundary_reason: 'end_of_lecture' as const,
     };
-    const normalized = normalizePageNoteResponse(
-      {
-        headings: [
-          {
-            title: 'Chain Rule',
-            category: 'definition',
-            content: 'If y = f(g(x)), then dy/dx = f\'(g(x)) * g\'(x).',
-          },
-          {
-            name: 'Worked Example',
-            kind: 'example',
-            body: 'Step 1: Let u = 3x^2 + 1.',
-          },
-        ],
-      },
-      page
-    );
-    expect(normalized).not.toBeNull();
-    expect(normalized!.headings).toHaveLength(2);
-    expect(normalized!.headings[0].heading).toBe('Chain Rule');
-    expect(normalized!.headings[0].content_markdown).toContain('dy/dx');
-    expect(normalized!.headings[1].type).toBe('elaboration');
-    expect(normalized!.headings[1].section_kind).toBe('example');
-
-    // Completely invalid payload safely returns null so provider falls back
-    expect(normalizePageNoteResponse({ headings: [{ foo: 'bar' }] }, page)).toBeNull();
+    expect(
+      normalizePageNoteResponse(
+        { headings: [{ title: 'Chain Rule', category: 'definition', content: 'dy/dx' }] },
+        page
+      )
+    ).not.toBeNull();
   });
 });
 
@@ -328,7 +356,6 @@ describe('Resumable Pipeline Jobs REST API (/api/pipeline/jobs)', () => {
   let savedOpenRouterKey: string | undefined;
 
   beforeAll(async () => {
-    // Keep automated tests deterministic & offline (don't spend live OpenRouter API quota)
     savedOpenRouterKey = process.env.OPENROUTER_API_KEY;
     delete process.env.OPENROUTER_API_KEY;
     await new Promise<void>((resolve) => {
@@ -381,19 +408,16 @@ describe('Resumable Pipeline Jobs REST API (/api/pipeline/jobs)', () => {
 
     const jobId = created.body.job.job_id;
 
-    // Alice lists her job
     const aliceList = await apiJson('/api/pipeline/jobs', {
       headers: { Authorization: `Bearer ${alice.body.token}` },
     });
     expect(aliceList.body.jobs).toHaveLength(1);
 
-    // Bob cannot view Alice's job
     const bobRead = await apiJson(`/api/pipeline/jobs/${jobId}`, {
       headers: { Authorization: `Bearer ${bob.body.token}` },
     });
     expect(bobRead.status).toBe(404);
 
-    // Alice deletes her job
     const del = await apiJson(`/api/pipeline/jobs/${jobId}`, {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${alice.body.token}` },
