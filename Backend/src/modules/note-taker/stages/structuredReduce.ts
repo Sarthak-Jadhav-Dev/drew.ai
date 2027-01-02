@@ -23,8 +23,10 @@ import {
   sanitizeMermaidCode,
   type ConflictResolution,
   type FlaggedConflict,
+  type WorkerBlockType,
   type WorkerPageOutput,
 } from '../workerTypes.js';
+import { isFillerOrGreetingSentence } from '../utils.js';
 
 export interface StructuredReduceOutput {
   page_notes: PageNote[];
@@ -41,28 +43,58 @@ function normalizeKey(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 }
 
-function inferSectionKind(topic: string, notesText: string, hasCorrectionHint: boolean): PageHeading['section_kind'] {
-  if (hasCorrectionHint || /\b(correct(?:ion|ed)?|supersede|rephrase|scratch that|wait no)\b/i.test(topic)) {
+function inferSectionKind(
+  topic: string,
+  notesText: string,
+  hasCorrectionHint: boolean,
+  explicitType?: WorkerBlockType
+): NonNullable<PageHeading['section_kind']> {
+  if (hasCorrectionHint) return 'correction';
+  // Prefer the worker's semantic classification directly (no post-hoc guessing / error compounding)
+  if (explicitType) return explicitType;
+
+  // Fallback for legacy checkpoints without block_type — strictly NO `/→/` matching!
+  if (/\b(correct(?:ion|ed)?|supersede|rephrase|scratch that|wait no)\b/i.test(topic)) {
     return 'correction';
   }
-  if (/\b(example|worked|problem|exercise|case study|step 1)\b/i.test(`${topic} ${notesText}`)) {
+  if (/\b(coined|popularized|origin|timeline|history|released in|introduced in|founded in|\b(19|20)\d{2}\b)\b/i.test(`${topic} ${notesText}`)) {
+    return 'history';
+  }
+  if (/\b(setup|install|venv|folder|mkdir|pip install|npm install|procedure|step-by-step|config(?:ure)?)\b/i.test(`${topic} ${notesText}`)) {
+    return 'procedure';
+  }
+  if (/\b(example|worked|problem|exercise|case study)\b/i.test(`${topic} ${notesText}`)) {
     return 'example';
   }
-  if (/\b(exam|midterm|final|quiz|tip|aside|watch out|pitfall|remember)\b/i.test(`${topic} ${notesText}`)) {
+  if (/\b(exam|midterm|final|quiz|aside|watch out|pitfall|remember)\b/i.test(`${topic} ${notesText}`)) {
     return 'aside';
   }
-  if (/→|defined as|definition|rule|theorem|formula|equation|law\b/i.test(notesText)) {
+  if (/\b(responds? with|when asked|when triggered|returns? a|behaves?|runtime behavior|acts? as)\b/i.test(notesText)) {
+    return 'behavior';
+  }
+  if (/\b(is defined as|we define|definition|refers to|is the practice of|theorem|formula|equation|law)\b/i.test(notesText)) {
     return 'definition';
   }
   return 'continuation';
 }
 
+function buildCompactConceptDescription(bullets: string[], fallbackCue: string): string {
+  // Never dump raw tables or multi-bullet paragraphs into the Concept Index sidebar
+  const firstProse = bullets.find((b) => !b.includes('|') && b.trim().length > 0) ?? fallbackCue;
+  const cleaned = firstProse
+    .replace(/^[-•*]\s+/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (cleaned.length <= 160) return cleaned;
+  const cut = cleaned.slice(0, 157);
+  const lastSpace = cut.lastIndexOf(' ');
+  return `${(lastSpace > 90 ? cut.slice(0, lastSpace) : cut).trim()}…`;
+}
+
 function detectCallout(text: string): string | null {
   const lower = text.toLowerCase();
   if (/\b(exam|midterm|final|quiz|will be tested)\b/.test(lower)) return 'exam-relevant';
-  if (/\b(pitfall|common mistake|careful|watch out|dis:)\b/.test(lower) && /\bmistake|pitfall|watch out/.test(lower)) {
-    return 'common-pitfall';
-  }
+  if (/\b(pitfall|common mistake|careful|watch out)\b/.test(lower)) return 'common-pitfall';
   if (/\b(key takeaway|most important|remember this)\b/.test(lower)) return 'key-takeaway';
   return null;
 }
@@ -83,6 +115,8 @@ function formatBlockMarkdown(
   for (const b of bullets) {
     const clean = b.trim();
     if (!clean) continue;
+    // Defensively filter stray filler bullets without touching Markdown tables
+    if (!clean.includes('|') && isFillerOrGreetingSentence(clean)) continue;
     const norm = normalizeKey(clean);
     if (!seen.has(norm)) {
       seen.add(norm);
@@ -90,7 +124,22 @@ function formatBlockMarkdown(
     }
   }
 
-  const lines = deduped.map((b) => (b.startsWith('- ') || b.startsWith('• ') ? b : `- ${b}`));
+  const lines: string[] = [];
+  for (const b of deduped) {
+    const isTable = b.includes('|') && b.includes('\n');
+    const isOrdered = /^\d+\.\s+/.test(b);
+    const isBulleted = b.startsWith('- ') || b.startsWith('• ');
+    const isQuote = b.startsWith('> ');
+    if (isTable) {
+      if (lines.length > 0) lines.push('');
+      lines.push(b);
+      lines.push('');
+    } else if (isOrdered || isBulleted || isQuote) {
+      lines.push(b);
+    } else {
+      lines.push(`- ${b}`);
+    }
+  }
 
   if (diagramPresent && diagramDescription) {
     lines.push('');
@@ -116,7 +165,7 @@ function formatBlockMarkdown(
     }
   }
 
-  return lines.join('\n') || '- (No substantive details extracted)';
+  return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim() || '- (No substantive details extracted)';
 }
 
 /**
@@ -157,12 +206,34 @@ export async function runStructuredReduce(params: {
     const tsLabel = formatTimestamp(page.start_ts);
     const headings: PageHeading[] = [];
 
-    for (const block of wo.blocks) {
+    // Consolidate any fragmented blocks within the same page sharing the same normalized heading + type
+    const mergedPageBlocks: typeof wo.blocks = [];
+    const blockByTopicKey = new Map<string, (typeof wo.blocks)[number]>();
+    for (const rawBlock of wo.blocks) {
+      const k = `${normalizeKey(rawBlock.topic)}::${rawBlock.block_type ?? ''}`;
+      const existing = blockByTopicKey.get(k);
+      if (existing) {
+        existing.notes.push(...rawBlock.notes);
+        existing.key_terms = [...new Set([...existing.key_terms, ...rawBlock.key_terms])];
+        if (!existing.diagram_present && rawBlock.diagram_present) {
+          existing.diagram_present = true;
+          existing.diagram_description = rawBlock.diagram_description;
+          existing.diagram_detail = rawBlock.diagram_detail;
+        }
+      } else {
+        const clone = { ...rawBlock, notes: [...rawBlock.notes], key_terms: [...rawBlock.key_terms] };
+        blockByTopicKey.set(k, clone);
+        mergedPageBlocks.push(clone);
+      }
+    }
+
+    for (const block of mergedPageBlocks) {
       const bulletStrings = block.notes.map(bulletToString).filter(Boolean);
       const notesText = bulletStrings.join(' ');
       const cueKey = normalizeKey(block.cue);
+      const resolvedKind = inferSectionKind(block.topic, notesText, false, block.block_type);
 
-      // Look up existing concept by exact cue string first (per Notes-Prompt.txt), then key_terms
+      // Look up existing concept by exact cue string first, then key_terms
       let matched: ConceptIndexEntry | undefined = conceptByCue.get(cueKey);
       if (!matched) {
         for (const term of block.key_terms) {
@@ -184,7 +255,6 @@ export async function runStructuredReduce(params: {
         const hasNegation = /\b(actually|not |instead|wrong|corrected|inverse|never|strictly requires|wait no)\b/i.test(notesText);
 
         if (hasNegation && overlap >= 0.15) {
-          // Flag for conditional batched conflict resolver (and mark evolution cleanly)
           const conflictId = `conf_${flaggedConflicts.length + 1}`;
           flaggedConflicts.push({
             conflict_id: conflictId,
@@ -202,9 +272,9 @@ export async function runStructuredReduce(params: {
           const newEntry: ConceptIndexEntry = {
             concept_id: newId,
             title: block.topic,
-            description: bulletStrings.slice(0, 3).join('; ').slice(0, 320),
+            description: buildCompactConceptDescription(bulletStrings, block.cue),
             keywords: block.key_terms.slice(0, 6),
-            tags: ['updated'],
+            tags: ['updated', resolvedKind],
             embedding: computeDeterministicEmbedding(`${block.topic} ${notesText}`, 256),
             first_page: page.page_number,
             importance: 0.85,
@@ -215,7 +285,6 @@ export async function runStructuredReduce(params: {
               { page: page.page_number, change: `Supersedes ${matched.concept_id} (${matched.title})` },
             ],
           };
-          // Never delete old entry — mark superseded
           matched.status = 'superseded';
           matched.superseded_by = newId;
           matched.evolution_log.push({
@@ -263,7 +332,6 @@ export async function runStructuredReduce(params: {
             verification_confidence: overlap,
           });
         } else {
-          // Low overlap false match -> strip link and log it
           strippedCitations.push({
             page_number: page.page_number,
             heading: block.topic,
@@ -274,15 +342,15 @@ export async function runStructuredReduce(params: {
           });
           headingType = 'new_topic';
         }
-      } else {
-        // Brand new concept block
+      } else if (resolvedKind !== 'continuation' || bulletStrings.length > 0) {
+        // Brand new concept block — add compact 1-line synthesized entry (no verbatim multi-bullet dump)
         const id = nextId();
         const entry: ConceptIndexEntry = {
           concept_id: id,
           title: block.topic,
-          description: bulletStrings.slice(0, 3).join('; ').slice(0, 320) || block.cue,
+          description: buildCompactConceptDescription(bulletStrings, block.cue),
           keywords: block.key_terms.slice(0, 6),
-          tags: [inferSectionKind(block.topic, notesText, false) ?? 'continuation'],
+          tags: [resolvedKind],
           embedding: computeDeterministicEmbedding(`${block.topic} ${notesText}`, 256),
           first_page: page.page_number,
           importance: /\b(exam|midterm|final|important)\b/i.test(notesText) ? 0.95 : 0.75,
@@ -298,7 +366,7 @@ export async function runStructuredReduce(params: {
         }
       }
 
-      const sectionKind = inferSectionKind(block.topic, notesText, headingType === 'correction');
+      const sectionKind = inferSectionKind(block.topic, notesText, headingType === 'correction', block.block_type);
       const callout = detectCallout(notesText) ?? (headingType === 'correction' ? 'correction' : null);
       const contentMarkdown = formatBlockMarkdown(
         bulletStrings,
@@ -319,23 +387,33 @@ export async function runStructuredReduce(params: {
       });
     }
 
-    if (headings.length === 0) {
-      headings.push({
-        heading: `Page ${page.page_number} Notes`,
-        type: 'continuation',
-        section_kind: 'continuation',
-        callout: null,
-        content_markdown: `- ${normalizeTranscriptForPrompt(page.raw_text).slice(0, 400)}`,
-        citation_ts: tsLabel,
-        links: [],
-        supersedes: null,
+    // Rule A/B: Do NOT dump raw_text when a page contained only greetings/filler!
+    if (headings.length > 0) {
+      pageNotes.push({
+        page_number: page.page_number,
+        headings,
+        timestamp_range: [page.start_ts, page.end_ts],
       });
     }
+  }
 
+  // Only emit a minimal empty-note placeholder if EVERY single page was pure filler
+  if (pageNotes.length === 0 && pages.length > 0) {
     pageNotes.push({
-      page_number: page.page_number,
-      headings,
-      timestamp_range: [page.start_ts, page.end_ts],
+      page_number: 1,
+      headings: [
+        {
+          heading: 'No Substantive Content Extracted',
+          type: 'continuation',
+          section_kind: 'continuation',
+          callout: null,
+          content_markdown: '- Only conversational intros or filler were detected in this transcript.',
+          citation_ts: formatTimestamp(pages[0].start_ts),
+          links: [],
+          supersedes: null,
+        },
+      ],
+      timestamp_range: [pages[0].start_ts, pages[0].end_ts],
     });
   }
 
@@ -366,13 +444,17 @@ export async function runStructuredReduce(params: {
   const lowOverlapPages: Array<{ page: LecturePage; note: PageNote; score: number }> = [];
 
   await track('drift_audit_lite', () => {
+    const noteByPage = new Map(pageNotes.map((n) => [n.page_number, n]));
     for (let i = 0; i < pages.length; i++) {
       const page = pages[i];
-      const note = pageNotes[i];
+      const note = noteByPage.get(page.page_number);
+      const cleanRaw = normalizeTranscriptForPrompt(page.raw_text);
+      // Skip drift audit on pure filler/greeting pages that were intentionally excluded
+      if (!note || !cleanRaw) continue;
       const compactNoteText = note.headings
         .map((h) => `${h.heading} ${h.content_markdown}`)
         .join(' ');
-      const rawVec = computeDeterministicEmbedding(normalizeTranscriptForPrompt(page.raw_text), 256);
+      const rawVec = computeDeterministicEmbedding(cleanRaw, 256);
       const noteVec = computeDeterministicEmbedding(compactNoteText, 256);
       const score = cosineSimilarity(rawVec, noteVec);
       if (score < config.driftOverlapThreshold) {

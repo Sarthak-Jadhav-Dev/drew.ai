@@ -60,6 +60,62 @@ export function stripFillerWords(text: string): string {
     .trim();
 }
 
+const PURE_GREETING_OR_FILLER_RE =
+  /^(?:hey|hi|hello|yo|greetings|good\s+(?:morning|afternoon|evening)|welcome\s+(?:back|everyone|guys|to)|what'?s\s+up|how(?:'s|\s+is)\s+it\s+going|hope\s+you(?:'re|\s+are)\s+doing\s+well|thanks?\s+for\s+watching|thank\s+you\s+(?:so\s+much\s+)?for\s+watching|see\s+you\s+(?:in\s+the\s+next|next\s+time|soon)|don'?t\s+forget\s+to\s+(?:like|subscribe|hit)|subscribe\s+to|like\s+and\s+subscribe|okay(?:\s*,?\s*(?:so|now|then))?|alright(?:\s*,?\s*(?:so|now))?|let'?s\s+(?:get\s+started|jump\s+(?:right\s+)?in|dive\s+in|move\s+(?:on|forward)|continue)|with\s+this,?\s+we|moving\s+on(?:\s+to\s+the\s+next)?|does\s+that\s+make\s+sense|are\s+you\s+with\s+me|any\s+questions\??|got\s+it\??|clear\??|right\??|bye(?:\s+everyone)?|take\s+care)[.?!,\s]*$/i;
+
+const LEADING_FILLER_CLAUSE_RE =
+  /^(?:(?:hey|hi|hello|welcome(?:\s+back)?)\s+(?:everyone|guys|all|folks|friends)[,!.\s]*|(?:how(?:'s|\s+is)\s+it\s+going|hope\s+you(?:'re|\s+are)\s+doing\s+(?:well|great))[?!.,\s]*|(?:okay|ok|alright|so|now|well|right|yeah|great|awesome|cool)\s*[?!.,]+\s*|(?:let'?s\s+move\s+(?:forward|on)|moving\s+forward|with\s+this,?\s+we(?:'ll|\s+will)?|in\s+this\s+video,?\s+(?:we(?:'ll|\s+will)|i(?:'ll|\s+will)))[,!.\s]*)+/i;
+
+/**
+ * True when a sentence is pure conversational greeting, sign-off, channel promo,
+ * or transition chatter carrying zero instructional content.
+ */
+export function isFillerOrGreetingSentence(text: string): boolean {
+  const cleaned = stripFillerWords(text).replace(/\s+/g, ' ').trim();
+  if (!cleaned) return true;
+  if (PURE_GREETING_OR_FILLER_RE.test(cleaned)) return true;
+
+  // After stripping leading greeting/transition clauses, check if anything substantive remains
+  const remainder = cleaned
+    .replace(LEADING_FILLER_CLAUSE_RE, '')
+    .replace(/\b(please\s+)?(?:like|share|subscribe|hit\s+the\s+bell|comment\s+below|check\s+the\s+link)\b[^.?!]*/gi, '')
+    .replace(/[.?!,:;\-\s]+/g, ' ')
+    .trim();
+
+  if (!remainder) return true;
+  const substantiveTokens = tokenize(remainder);
+  return substantiveTokens.length === 0;
+}
+
+/**
+ * Strip leading greeting / transition fragments from a sentence while keeping substantive content intact.
+ */
+export function stripLeadingConversationalFiller(text: string): string {
+  let out = stripFillerWords(text).replace(/\s+/g, ' ').trim();
+  // Repeat up to 3 times to peel stacked openers like "Hello everyone, how's it going? Okay, let's move forward."
+  for (let i = 0; i < 3; i++) {
+    const next = out.replace(LEADING_FILLER_CLAUSE_RE, '').trim();
+    if (next === out) break;
+    out = next;
+  }
+  return out;
+}
+
+/**
+ * Check whether a proposed heading looks like a raw transcript opening / transition fragment.
+ */
+export function isTranscriptFragmentHeading(heading: string): boolean {
+  const h = heading.trim();
+  if (!h) return true;
+  if (/^(?:okay|ok|alright|so|well|hey|hi|hello|yeah|right|now|um|uh)\b[?!.,\s]/i.test(h)) return true;
+  if (/\blet'?s\s+(?:move\s+(?:on|forward)|jump\s+in|dive\s+in|get\s+started)\b/i.test(h)) return true;
+  if (/\bwith\s+this,?\s+we\b/i.test(h)) return true;
+  if (/\b(?:how(?:'s|\s+is)\s+it\s+going|thank\s+you|see\s+you)\b/i.test(h)) return true;
+  // Truncated clause ending on a bare pronoun/conjunction/preposition
+  if (/\b(?:we|i|you|they|the|a|an|and|or|to|of|in|on|with|for|that|this|is|are|was|were)$/i.test(h)) return true;
+  return false;
+}
+
 /**
  * Clean transcript text before sending to Stage 4 synthesis LLM:
  * strips verbal fillers and collapses immediate consecutive duplicate words ("the the" -> "the").
@@ -67,10 +123,24 @@ export function stripFillerWords(text: string): string {
  */
 export function normalizeTranscriptForPrompt(text: string): string {
   const stripped = stripFillerWords(text);
-  return stripped
+  const collapsed = stripped
     .replace(/\b([a-zA-Z0-9']+)(\s+\1\b)+/gi, '$1')
     .replace(/\s{2,}/g, ' ')
     .trim();
+
+  // Filter out pure greeting/sign-off/transition sentences before spending LLM tokens on them
+  const sentences = collapsed.split(/(?<=[.?!])\s+/).filter(Boolean);
+  if (sentences.length > 1) {
+    const kept = sentences
+      .filter((s) => !isFillerOrGreetingSentence(s))
+      .map((s) => stripLeadingConversationalFiller(s))
+      .filter(Boolean);
+    if (kept.length > 0) return kept.join(' ');
+    return '';
+  }
+
+  if (isFillerOrGreetingSentence(collapsed)) return '';
+  return stripLeadingConversationalFiller(collapsed);
 }
 
 /**

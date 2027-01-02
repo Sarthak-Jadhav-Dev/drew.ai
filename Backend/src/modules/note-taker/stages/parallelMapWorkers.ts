@@ -49,19 +49,21 @@ export async function runParallelMapWorkers(
       try {
         const transcriptSegment = normalizeTranscriptForPrompt(page.raw_text);
 
-        // One short parallel worker call per page using Notes-Prompt.txt
-        const blocks = await track(
-          'worker_page_synthesis',
-          () =>
-            provider.runWorkerNoteCall({
-              page_number: page.page_number,
-              transcript_segment: transcriptSegment,
-              bridge_context: ctx.bridge_context,
-              concept_index_hits: ctx.concept_index_hits,
-              correction_hints: ctx.correction_hints,
-            }),
-          { pageIndex: idx }
-        );
+        // Rule A zero-token guard: skip LLM entirely if the page is pure greeting/intro/filler
+        const blocks = !transcriptSegment
+          ? []
+          : await track(
+              'worker_page_synthesis',
+              () =>
+                provider.runWorkerNoteCall({
+                  page_number: page.page_number,
+                  transcript_segment: transcriptSegment,
+                  bridge_context: ctx.bridge_context,
+                  concept_index_hits: ctx.concept_index_hits,
+                  correction_hints: ctx.correction_hints,
+                }),
+              { pageIndex: idx }
+            );
 
         // Conditional Diagram Specialist: ONLY runs on diagram-flagged pages!
         let diagramEnriched = false;

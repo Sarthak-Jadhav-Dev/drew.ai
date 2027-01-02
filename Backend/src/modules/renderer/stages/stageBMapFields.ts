@@ -136,7 +136,10 @@ const SANITIZE_OPTIONS: sanitizeHtml.IOptions = {
 
 const TYPE_LABELS: Record<RenderSectionType, string> = {
   definition: 'Definition',
+  history: 'Event / History',
+  behavior: 'Behavior',
   example: 'Worked Example',
+  procedure: 'Procedure',
   aside: 'Instructor Aside',
   correction: 'Correction',
   continuation: 'Notes',
@@ -209,7 +212,10 @@ export function runStageBMapFields(
 
   const typeCounts: Record<RenderSectionType, number> = {
     definition: 0,
+    history: 0,
+    behavior: 0,
     example: 0,
+    procedure: 0,
     aside: 0,
     correction: 0,
     continuation: 0,
@@ -257,6 +263,7 @@ export function runStageBMapFields(
   // Build paginated Cornell sheets following Prompts/PDF Generator.txt (CSS-only page breaks)
   const cornellEntries: CornellNoteEntry[] = document.sections.map((sec, idx) => {
     const rendered = renderedSections[idx];
+    const hasMarkdownTable = /^\|.+\|\s*\r?\n\|[\s:|-]+\|/m.test(sec.content_markdown);
     const parsed = parseCornellContent(sec.content_markdown);
     return {
       anchor: rendered.anchor,
@@ -269,19 +276,20 @@ export function runStageBMapFields(
       citation_anchor: rendered.citation_anchor,
       callout: rendered.callout,
       has_callout: rendered.has_callout,
-      bullets: parsed.bullets,
-      adv_dis_lines: parsed.adv_dis_lines,
-      has_adv_dis: parsed.adv_dis_lines.length > 0,
+      bullets: hasMarkdownTable ? [] : parsed.bullets,
+      adv_dis_lines: hasMarkdownTable ? [] : parsed.adv_dis_lines,
+      has_adv_dis: !hasMarkdownTable && parsed.adv_dis_lines.length > 0,
       diagram_descriptions: parsed.diagram_descriptions,
       mermaid_diagrams: parsed.mermaid_diagrams,
       has_mermaid: parsed.mermaid_diagrams.length > 0,
       has_diagram: parsed.diagram_descriptions.length > 0 && parsed.mermaid_diagrams.length === 0,
       fallback_html: rendered.html,
       has_structured_bullets:
-        parsed.bullets.length > 0 ||
-        parsed.adv_dis_lines.length > 0 ||
-        parsed.diagram_descriptions.length > 0 ||
-        parsed.mermaid_diagrams.length > 0,
+        !hasMarkdownTable &&
+        (parsed.bullets.length > 0 ||
+          parsed.adv_dis_lines.length > 0 ||
+          parsed.diagram_descriptions.length > 0 ||
+          parsed.mermaid_diagrams.length > 0),
     };
   });
 

@@ -80,11 +80,28 @@ export function buildFallbackMermaidCode(detail: {
 }
 
 /**
- * Exact output shape defined by Prompts/Notes-Prompt.txt.
+ * Block-type labels enforced during core generation (Step 1D).
+ */
+export const WorkerBlockTypeSchema = z.enum([
+  'definition',
+  'history',
+  'behavior',
+  'example',
+  'procedure',
+  'correction',
+  'aside',
+  'continuation',
+]);
+
+export type WorkerBlockType = z.infer<typeof WorkerBlockTypeSchema>;
+
+/**
+ * Exact output shape for a concept block produced by a core generation worker.
  */
 export const WorkerConceptBlockSchema = z.object({
   topic: z.string().min(1),
   cue: z.string().min(1),
+  block_type: WorkerBlockTypeSchema.optional(),
   notes: z.array(WorkerNoteBulletSchema).default([]),
   diagram_present: z.boolean().default(false),
   diagram_description: z.string().nullable().default(null),
@@ -93,6 +110,26 @@ export const WorkerConceptBlockSchema = z.object({
 });
 
 export type WorkerConceptBlock = z.infer<typeof WorkerConceptBlockSchema>;
+
+/**
+ * Additive enrichment suggestion emitted by Step 2 (optional post-pass).
+ * Never mutates core block text, headings, or classification.
+ */
+export interface EnrichmentSuggestion {
+  block_index: number;
+  tip?: string | null;
+  pitfall?: string | null;
+  mermaid_code?: string | null;
+  diagram_caption?: string | null;
+}
+
+export interface EnrichmentBlockInput {
+  block_index: number;
+  heading: string;
+  block_type: WorkerBlockType;
+  content_markdown: string;
+  has_mermaid: boolean;
+}
 
 export interface ConceptHintItem {
   term: string;

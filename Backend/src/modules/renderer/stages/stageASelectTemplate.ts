@@ -63,7 +63,10 @@ export function runStageASelectTemplate(
 
   const typeCounts: Record<RenderSectionType, number> = {
     definition: 0,
+    history: 0,
+    behavior: 0,
     example: 0,
+    procedure: 0,
     aside: 0,
     correction: 0,
     continuation: 0,

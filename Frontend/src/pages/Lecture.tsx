@@ -12,10 +12,11 @@ import {
   Search,
   Star,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { api, withAuthTokenUrl } from '../api';
 import { useShell } from '../components/app/AppShell';
+import { MermaidBlock, compileMermaidInDocument } from '../components/app/MermaidBlock';
 import { Alert } from '../components/ui/alert';
 import { Badge } from '../components/ui/badge';
 import { Button, buttonClasses } from '../components/ui/button';
@@ -27,6 +28,9 @@ type Tab = 'notes' | 'concepts' | 'revisions' | 'pdf';
 
 const KIND_TONE: Record<string, 'info' | 'highlight' | 'success' | 'danger' | 'neutral'> = {
   definition: 'info',
+  history: 'info',
+  behavior: 'neutral',
+  procedure: 'neutral',
   aside: 'highlight',
   example: 'success',
   correction: 'danger',
@@ -71,7 +75,11 @@ function MarkdownBlocks({ text }: { text: string }) {
   const lines = text.split('\n');
   const blocks: ReactNode[] = [];
   let listItems: string[] = [];
+  let orderedItems: string[] = [];
   let quoteLines: string[] = [];
+  let tableLines: string[] = [];
+  let inMermaidFence = false;
+  let mermaidLines: string[] = [];
 
   const flushList = (key: string) => {
     if (listItems.length === 0) return;
@@ -85,6 +93,64 @@ function MarkdownBlocks({ text }: { text: string }) {
       </ul>
     );
     listItems = [];
+  };
+
+  const flushOrdered = (key: string) => {
+    if (orderedItems.length === 0) return;
+    blocks.push(
+      <ol key={key} className="my-2.5 space-y-1.5 pl-5 marker:text-muted list-decimal">
+        {orderedItems.map((item, idx) => (
+          <li key={idx} className="pl-1 leading-[1.6] text-foreground/95">
+            {renderInline(item)}
+          </li>
+        ))}
+      </ol>
+    );
+    orderedItems = [];
+  };
+
+  const flushTable = (key: string) => {
+    if (tableLines.length < 2) {
+      tableLines = [];
+      return;
+    }
+    const splitRow = (row: string) =>
+      row
+        .replace(/^\|/, '')
+        .replace(/\|$/, '')
+        .split('|')
+        .map((cell) => cell.trim());
+
+    const headers = splitRow(tableLines[0]);
+    const isSeparator = /^\|?[\s:|-]+\|?$/.test(tableLines[1]);
+    const bodyRows = tableLines.slice(isSeparator ? 2 : 1).map(splitRow);
+    blocks.push(
+      <div key={key} className="my-3 overflow-x-auto rounded-lg border border-border">
+        <table className="w-full border-collapse text-left text-[13px]">
+          <thead className="bg-surface-2/80">
+            <tr>
+              {headers.map((h, i) => (
+                <th key={i} className="border-b border-border px-3 py-2 font-semibold text-foreground">
+                  {renderInline(h)}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {bodyRows.map((row, rIdx) => (
+              <tr key={rIdx} className="border-b border-border/60 last:border-b-0">
+                {row.map((cell, cIdx) => (
+                  <td key={cIdx} className="px-3 py-2 align-top text-foreground/90">
+                    {renderInline(cell)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    );
+    tableLines = [];
   };
 
   const flushQuote = (key: string) => {
@@ -102,25 +168,64 @@ function MarkdownBlocks({ text }: { text: string }) {
     quoteLines = [];
   };
 
+  const flushAll = (suffix: string) => {
+    flushList(`ul-${suffix}`);
+    flushOrdered(`ol-${suffix}`);
+    flushTable(`tbl-${suffix}`);
+    flushQuote(`q-${suffix}`);
+  };
+
   lines.forEach((raw, idx) => {
     const line = raw.trim();
+    if (inMermaidFence) {
+      if (line.startsWith('```')) {
+        blocks.push(<MermaidBlock key={`mermaid-${idx}`} code={mermaidLines.join('\n')} />);
+        mermaidLines = [];
+        inMermaidFence = false;
+      } else {
+        mermaidLines.push(raw);
+      }
+      return;
+    }
+    if (/^```mermaid$/i.test(line)) {
+      flushAll(String(idx));
+      inMermaidFence = true;
+      mermaidLines = [];
+      return;
+    }
     if (!line) {
+      flushAll(String(idx));
+      return;
+    }
+    if (line.startsWith('|') && line.includes('|', 1)) {
       flushList(`ul-${idx}`);
+      flushOrdered(`ol-${idx}`);
       flushQuote(`q-${idx}`);
+      tableLines.push(line);
       return;
     }
     if (line.startsWith('> ')) {
       flushList(`ul-${idx}`);
+      flushOrdered(`ol-${idx}`);
+      flushTable(`tbl-${idx}`);
       quoteLines.push(line.slice(2));
       return;
     }
+    if (/^\d+\.\s+/.test(line)) {
+      flushList(`ul-${idx}`);
+      flushTable(`tbl-${idx}`);
+      flushQuote(`q-${idx}`);
+      orderedItems.push(line.replace(/^\d+\.\s+/, ''));
+      return;
+    }
     if (/^[-•]\s+/.test(line)) {
+      flushOrdered(`ol-${idx}`);
+      flushTable(`tbl-${idx}`);
       flushQuote(`q-${idx}`);
       listItems.push(line.replace(/^[-•]\s+/, ''));
       return;
     }
-    flushList(`ul-${idx}`);
-    flushQuote(`q-${idx}`);
+    flushAll(String(idx));
     blocks.push(
       <p key={`p-${idx}`} className="my-2 leading-[1.65] text-foreground/95">
         {renderInline(line)}
@@ -128,8 +233,10 @@ function MarkdownBlocks({ text }: { text: string }) {
     );
   });
 
-  flushList('ul-end');
-  flushQuote('q-end');
+  if (inMermaidFence && mermaidLines.length > 0) {
+    blocks.push(<MermaidBlock key="mermaid-end" code={mermaidLines.join('\n')} />);
+  }
+  flushAll('end');
 
   return <div className="max-w-[70ch] text-[14.5px]">{blocks}</div>;
 }
@@ -147,6 +254,7 @@ export default function Lecture() {
   const [template, setTemplate] = useState<TemplateId | undefined>();
   const [preview, setPreview] = useState<PreviewResponse | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
+  const previewIframeRef = useRef<HTMLIFrameElement | null>(null);
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -418,9 +526,13 @@ export default function Lecture() {
                 <div className="skeleton h-[640px]" />
               ) : (
                 <iframe
+                  ref={previewIframeRef}
                   title="PDF preview"
                   srcDoc={preview.html}
                   sandbox="allow-same-origin"
+                  onLoad={() => {
+                    void compileMermaidInDocument(previewIframeRef.current?.contentDocument ?? null);
+                  }}
                   className="h-[720px] w-full bg-white"
                 />
               )}

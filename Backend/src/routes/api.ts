@@ -210,7 +210,12 @@ apiRouter.post('/note-taker/run', requireAuth, async (req: AuthenticatedRequest,
 
   try {
     const result = await runNoteTakerPipeline(parsed.data, {
-      config: req.body?.config,
+      config: {
+        ...(req.body?.config ?? {}),
+        ...(typeof req.body?.enableEnrichment === 'boolean'
+          ? { enableEnrichment: req.body.enableEnrichment }
+          : {}),
+      },
     });
 
     const stored: StoredLecture = {
@@ -374,8 +379,15 @@ apiRouter.post('/pipeline/run', requireAuth, async (req: AuthenticatedRequest, r
         req.body?.config?.maxLlmCalls
       );
 
+      const mergedConfig = {
+        ...(req.body?.config ?? {}),
+        ...(typeof req.body?.enableEnrichment === 'boolean'
+          ? { enableEnrichment: req.body.enableEnrichment }
+          : {}),
+      };
+
       result = await runNoteTakerPipeline(null, {
-        config: req.body?.config,
+        config: mergedConfig,
         provider: resolvedProvider,
         strictCheckpoint: strict,
         resumeFrom: resumeState,
@@ -497,8 +509,15 @@ apiRouter.post('/pipeline/run', requireAuth, async (req: AuthenticatedRequest, r
         req.body?.config?.maxLlmCalls
       );
 
+      const mergedConfig = {
+        ...(req.body?.config ?? {}),
+        ...(typeof req.body?.enableEnrichment === 'boolean'
+          ? { enableEnrichment: req.body.enableEnrichment }
+          : {}),
+      };
+
       result = await runNoteTakerPipeline(lectureInput, {
-        config: req.body?.config,
+        config: mergedConfig,
         provider: resolvedProvider,
         strictCheckpoint: strict,
         onCheckpoint: async (state) => {

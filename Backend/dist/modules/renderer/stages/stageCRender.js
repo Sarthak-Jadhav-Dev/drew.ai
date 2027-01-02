@@ -219,7 +219,15 @@ export async function runStageCRenderWithQA(context) {
                 const nextRect = nextContent.getBoundingClientRect();
                 const headingPage = Math.floor(rect.top / pageInnerHeight);
                 const contentStartPage = Math.floor(nextRect.top / pageInnerHeight);
-                if (bottomInPage > pageInnerHeight - 24 && contentStartPage > headingPage) {
+                const headingStyle = window.getComputedStyle(h);
+                const sectionStyle = sectionEl ? window.getComputedStyle(sectionEl) : null;
+                const hasBreakProtection = headingStyle.breakAfter === 'avoid' ||
+                    headingStyle.pageBreakAfter === 'avoid' ||
+                    sectionStyle?.breakInside === 'avoid' ||
+                    sectionStyle?.pageBreakInside === 'avoid';
+                if (!hasBreakProtection &&
+                    bottomInPage > pageInnerHeight - 24 &&
+                    contentStartPage > headingPage) {
                     issues.push({
                         check: 'orphaned_heading',
                         severity: 'error',

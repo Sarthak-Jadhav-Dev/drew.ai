@@ -1,0 +1,20 @@
+{
+  "lecture_slug": "what_is_harness_engineering_beginner_to_advanced",
+  "version": 1,
+  "file": "what_is_harness_engineering_beginner_to_advanced_v1.pdf",
+  "file_path": "D:\\Projects_Extended\\Drew\\backend\\exports\\what_is_harness_engineering_beginner_to_advanced_v1.pdf",
+  "meta_file": "what_is_harness_engineering_beginner_to_advanced_v1.meta.json",
+  "template_id": "concept-map-sidebar",
+  "heuristic_template_id": "concept-map-sidebar",
+  "source_render_doc_hash": "sha256:9e70502663118e637b779f9acc97f8d38b805fced496f30d4a467b6d8fc7273f",
+  "size_bytes": 660924,
+  "page_count_rendered": 11,
+  "exported_at": "2027-01-02T07:59:57.699Z",
+  "cached": false,
+  "qa_report": {
+    "passed": true,
+    "page_count_rendered": 11,
+    "issues": [],
+    "checked_at": "2027-01-02T07:59:57.391Z"
+  }
+}

@@ -6,7 +6,10 @@ import { z } from 'zod';
  */
 export const RenderSectionTypeSchema = z.enum([
   'definition',
+  'history',
+  'behavior',
   'example',
+  'procedure',
   'aside',
   'correction',
   'continuation',

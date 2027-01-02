@@ -127,6 +127,21 @@ html, body {
   background: #f8fbff;
 }
 
+.kind-history {
+  border-left: 4px solid #0284c7;
+  background: #f0f9ff;
+}
+
+.kind-behavior {
+  border-left: 4px solid #7c3aed;
+  background: #f5f3ff;
+}
+
+.kind-procedure {
+  border-left: 4px solid #475569;
+  background: #f8fafc;
+}
+
 .kind-aside {
   border-left: 4px solid #b45309;
   background: #fffbeb;
@@ -197,7 +212,10 @@ html, body {
 }
 
 .tag-definition { background: #dbeafe; color: #1e40af; }
+.tag-history { background: #e0f2fe; color: #075985; }
+.tag-behavior { background: #ede9fe; color: #5b21b6; }
 .tag-example { background: #ccfbf1; color: #115e59; }
+.tag-procedure { background: #e2e8f0; color: #334155; }
 .tag-aside { background: #fef3c7; color: #92400e; }
 .tag-correction { background: #fee2e2; color: #991b1b; }
 .tag-continuation { background: #f3f4f6; color: #4b5563; }

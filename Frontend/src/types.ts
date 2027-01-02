@@ -94,7 +94,15 @@ export interface RenderDocument {
   };
   sections: Array<{
     heading: string;
-    type: 'definition' | 'example' | 'aside' | 'correction' | 'continuation';
+    type:
+      | 'definition'
+      | 'history'
+      | 'behavior'
+      | 'example'
+      | 'procedure'
+      | 'aside'
+      | 'correction'
+      | 'continuation';
     content_markdown: string;
     citation?: string | null;
     callout?: string | null;
