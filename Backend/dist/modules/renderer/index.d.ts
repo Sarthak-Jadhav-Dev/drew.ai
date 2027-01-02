@@ -17,6 +17,20 @@ export interface PreviewResult {
  * Preview HTML rendering (Stages A -> B -> HTML) without launching Chromium PDF export.
  */
 export declare function previewRenderedLecture(rawDocument: unknown, templateOverride?: TemplateId): PreviewResult;
+export interface RenderedPdfBufferResult {
+    selection: StageASelectionResult;
+    lectureSlug: string;
+    sourceHash: string;
+    pdfBuffer: Buffer;
+    qaReport: import('./types.js').LayoutQAReport;
+}
+/**
+ * Stages A -> B -> C -> D returning the validated PDF Buffer in memory
+ * (reused by Database and Supabase BYOS storage backends).
+ */
+export declare function renderLectureToPdfBuffer(rawDocument: unknown, options?: {
+    templateId?: TemplateId;
+}): Promise<RenderedPdfBufferResult>;
 /**
  * Full Module 2 Pipeline (Stages A -> B -> C -> D -> E).
  * Consumes ONLY the Render Document contract. Zero LLM calls.

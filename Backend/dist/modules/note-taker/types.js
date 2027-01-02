@@ -70,13 +70,21 @@ export const SupersessionProposalSchema = z.object({
     reparandum_span: z.string().optional(),
     repair_span: z.string().optional(),
 });
+export const SectionKindSchema = z.enum([
+    'definition',
+    'history',
+    'behavior',
+    'example',
+    'procedure',
+    'aside',
+    'correction',
+    'continuation',
+]);
 export const PageHeadingSchema = z.object({
     heading: z.string().min(1),
     type: HeadingTypeSchema,
     content_markdown: z.string().min(1),
-    section_kind: z
-        .enum(['definition', 'example', 'aside', 'correction', 'continuation'])
-        .optional(),
+    section_kind: SectionKindSchema.optional(),
     callout: z.string().nullable().optional(),
     links: z.array(NoteLinkSchema).default([]),
     supersedes: SupersessionProposalSchema.nullable().default(null),
@@ -104,7 +112,10 @@ export const PageNoteSchema = z.object({
  */
 export const RenderSectionTypeSchema = z.enum([
     'definition',
+    'history',
+    'behavior',
     'example',
+    'procedure',
     'aside',
     'correction',
     'continuation',
@@ -168,6 +179,7 @@ export const DEFAULT_NOTE_TAKER_CONFIG = {
     checkpointEveryPages: 6,
     workerConcurrency: 6,
     driftOverlapThreshold: 0.25,
+    enableEnrichment: false,
     maxLlmCalls: 150,
     maxVerificationRetries: 2,
     correctionCues: DEFAULT_CORRECTION_CUES,

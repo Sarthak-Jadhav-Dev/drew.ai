@@ -563,16 +563,28 @@ function buildConceptHeading(text: string, blockType: WorkerBlockType, fallbackP
     .replace(/[.?!,:;]+$/g, '')
     .trim();
 
-  // Comparison pattern: "X vs Y (vs Z)"
-  const vsMatch = cleaned.match(/([A-Za-z0-9][A-Za-z0-9\s-]{1,28}\s+vs\.?\s+[A-Za-z0-9][A-Za-z0-9\s-]{1,28}(?:\s+vs\.?\s+[A-Za-z0-9][A-Za-z0-9\s-]{1,28})?)/i);
-  if (vsMatch?.[1]) {
-    const title = vsMatch[1]
-      .replace(/\s+/g, ' ')
-      .replace(/\bvs\.?\b/gi, 'vs')
-      .split(' ')
-      .map((w) => (w.toLowerCase() === 'vs' ? 'vs' : w.charAt(0).toUpperCase() + w.slice(1)))
-      .join(' ');
-    return title.replace(/^(?:Compare|Comparing)\s+/i, '');
+  // Comparison pattern: split cleanly on "vs" (no regex backtracking or truncation)
+  if (/\bvs\.?\b/i.test(cleaned)) {
+    const firstSentence = cleaned.split(/[.!?;]/)[0] ?? cleaned;
+    const rawParts = firstSentence.split(/\s+vs\.?\s+/i);
+    if (rawParts.length >= 2) {
+      const cap = (w: string) => (w ? w.charAt(0).toUpperCase() + w.slice(1) : w);
+      const firstWords = rawParts[0]
+        .replace(/^(?:compare|comparing|between)\s+/i, '')
+        .trim()
+        .split(/\s+/)
+        .slice(-3);
+      const middleParts = rawParts.slice(1, -1).map((p) => p.trim().split(/\s+/).slice(0, 3).map(cap).join(' '));
+      const lastWords = rawParts[rawParts.length - 1]
+        .trim()
+        .split(/\s+/)
+        .slice(0, 3)
+        .filter((w) => !/^(?:is|are|was|were|and|or|to|for|with|in|on)$/i.test(w));
+      const formatted = [firstWords.map(cap).join(' '), ...middleParts, lastWords.map(cap).join(' ')]
+        .filter(Boolean)
+        .join(' vs ');
+      if (formatted.length >= 5) return formatted;
+    }
   }
 
   // Explicit "X is defined as / is the practice of / was coined"
@@ -621,27 +633,28 @@ function tryBuildComparisonTable(sentences: string[]): string | null {
   const joined = sentences.join(' ');
   if (!/\bvs\.?\b|\bversus\b|\bcompared to\b/i.test(joined)) return null;
 
-  // Extract "X shapes/supplies/manages ..." or "X: ..." pairs
+  // Split by sentence boundaries so commas inside descriptions ("loops, tools, and guardrails") stay intact
   const items: Array<{ name: string; what: string; when: string }> = [];
-  const clauses = joined.split(/(?:[;.]|\band\b|\bwhile\b)/i);
+  const rawClauses = joined.split(/(?<=[.!?;])\s+|;\s+/);
 
-  for (const clause of clauses) {
+  for (const clause of rawClauses) {
     const m = clause
       .trim()
       .match(
-        /^([A-Za-z][A-Za-z0-9\s-]{1,28}?)\s+(?:engineering\s+)?(?:shapes?|supplies?|manages?|handles?|orchestrates?|focuses on|provides?|is for|is)\s+(.{6,110})$/i
+        /^([A-Za-z][A-Za-z0-9\s-]{1,32}?)\s+(shapes?|supplies?|manages?|handles?|orchestrates?|focuses on|provides?|is for)\s+(.{6,140})$/i
       );
-    if (m?.[1] && m?.[2]) {
+    if (m?.[1] && m?.[2] && m?.[3]) {
       const name = m[1].trim().replace(/^(?:compare|comparing|between)\s+/i, '');
       if (isTranscriptFragmentHeading(name)) continue;
+      const what = `${m[2].trim()} ${m[3].trim()}`.replace(/[.,;]+$/, '');
       items.push({
         name: name.charAt(0).toUpperCase() + name.slice(1),
-        what: m[2].trim().replace(/[.,;]+$/, ''),
-        when: /multi-step|loop|tool/i.test(m[2])
+        what: what.charAt(0).toUpperCase() + what.slice(1),
+        when: /multi-step|loop|tool|guardrail/i.test(what)
           ? 'Multi-step agentic workflows'
-          : /context|info|data|ground/i.test(m[2])
+          : /context|info|data|ground/i.test(what)
             ? 'Grounding model with state/data'
-            : /prompt|instruction|format/i.test(m[2])
+            : /prompt|instruction|format/i.test(what)
               ? 'Directing single-turn outputs'
               : 'General use',
       });
@@ -649,7 +662,7 @@ function tryBuildComparisonTable(sentences: string[]): string | null {
   }
 
   if (items.length < 2) return null;
-  const rows = items.slice(0, 5).map((r) => `| ${r.name} | ${r.what} | ${r.when} |`);
+  const rows = items.slice(0, 6).map((r) => `| ${r.name} | ${r.what} | ${r.when} |`);
   return ['| Item | What it does | When to use |', '| --- | --- | --- |', ...rows].join('\n');
 }
 
@@ -1002,38 +1015,57 @@ export class DeterministicLocalProvider implements LLMProvider {
       blockType: WorkerBlockType;
       sentences: string[];
       vec: number[];
+      isComparison?: boolean;
     }
     const clusters: ConceptCluster[] = [];
 
-    for (const s of sentences) {
+    for (let sIdx = 0; sIdx < sentences.length; sIdx++) {
+      const s = sentences[sIdx];
+      // Drop stray very-short transition lead-ins like "Look at runtime behavior." when followed by substantive text
+      if (/^(?:look at|let'?s look at|next is|now we(?:'ll|\s+will)?\s+look at)\b/i.test(s) && s.split(/\s+/).length <= 6) {
+        continue;
+      }
+
       const bType = classifySentenceBlockType(s);
       const sVec = computeDeterministicEmbedding(s, 128);
-      const isComparison = /\bvs\.?\b|\bversus\b/i.test(s);
+      const isComparisonHeader = /\bvs\.?\b|\bversus\b/i.test(s);
+      const prevCluster = clusters[clusters.length - 1];
+
+      // Keep "X shapes/supplies/manages..." comparison rows attached to the preceding comparison cluster!
+      if (
+        prevCluster?.isComparison &&
+        /^[A-Za-z][A-Za-z0-9\s-]{1,32}?\s+(?:shapes?|supplies?|manages?|handles?|orchestrates?|focuses on|provides?|is for)\s+/i.test(s)
+      ) {
+        prevCluster.sentences.push(s);
+        continue;
+      }
+
+      if (isComparisonHeader) {
+        clusters.push({ blockType: bType, sentences: [s], vec: sVec, isComparison: true });
+        continue;
+      }
 
       // Merge into an existing cluster if same semantic topic & compatible block type
       let bestCluster: ConceptCluster | null = null;
       let bestSim = 0;
       for (const c of clusters) {
+        if (c.isComparison) continue;
         const compatible =
           c.blockType === bType ||
           (bType === 'continuation' && c.blockType !== 'history' && c.blockType !== 'procedure');
         if (!compatible) continue;
         // Never merge an event/history fact into a definition block (Rule D)
         if (bType === 'history' && c.blockType !== 'history') continue;
-        if (isComparison && !/\bvs\.?\b|\bversus\b/i.test(c.sentences.join(' '))) continue;
 
-        const sim =
-          c.vec.reduce((acc, v, i) => acc + v * (sVec[i] ?? 0), 0);
+        const sim = c.vec.reduce((acc, v, i) => acc + v * (sVec[i] ?? 0), 0);
         if (sim > bestSim) {
           bestSim = sim;
           bestCluster = c;
         }
       }
 
-      const last = clusters[clusters.length - 1];
-      if (bestCluster && (bestSim >= 0.28 || (bestCluster === last && bestCluster.blockType === bType && bestCluster.sentences.length < 4 && !isComparison))) {
+      if (bestCluster && (bestSim >= 0.28 || (bestCluster === prevCluster && bestCluster.blockType === bType && bestCluster.sentences.length < 4))) {
         bestCluster.sentences.push(s);
-        // Refresh cluster centroid lightly
         const merged = bestCluster.vec.map((v, i) => (v + (sVec[i] ?? 0)) / 2);
         bestCluster.vec = merged;
       } else {

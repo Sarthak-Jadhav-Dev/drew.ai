@@ -201,6 +201,9 @@ export interface ExportRecord {
   page_count_rendered: number;
   exported_at: string;
   cached: boolean;
+  storage_mode?: 'local' | 'database' | 'supabase';
+  storage_path?: string;
+  storage_url?: string;
   qa_report: LayoutQAReport;
 }
 

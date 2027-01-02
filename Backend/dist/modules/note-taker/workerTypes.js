@@ -65,11 +65,25 @@ export function buildFallbackMermaidCode(detail) {
     return null;
 }
 /**
- * Exact output shape defined by Prompts/Notes-Prompt.txt.
+ * Block-type labels enforced during core generation (Step 1D).
+ */
+export const WorkerBlockTypeSchema = z.enum([
+    'definition',
+    'history',
+    'behavior',
+    'example',
+    'procedure',
+    'correction',
+    'aside',
+    'continuation',
+]);
+/**
+ * Exact output shape for a concept block produced by a core generation worker.
  */
 export const WorkerConceptBlockSchema = z.object({
     topic: z.string().min(1),
     cue: z.string().min(1),
+    block_type: WorkerBlockTypeSchema.optional(),
     notes: z.array(WorkerNoteBulletSchema).default([]),
     diagram_present: z.boolean().default(false),
     diagram_description: z.string().nullable().default(null),

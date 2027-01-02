@@ -11,8 +11,11 @@ import type {
   PipelineJobSummary,
   PreviewResponse,
   PublicByokSettings,
+  PublicStorageSettings,
   RenderDocument,
+  StorageMode,
   StoredLecture,
+  SupabaseTestResult,
   TemplateId,
   TemplateMetadata,
 } from './types';
@@ -169,6 +172,39 @@ export const api = {
     }),
   deleteByokSettings: () =>
     requestJson<{ ok: boolean; settings: null }>('/api/byok/settings', {
+      method: 'DELETE',
+    }),
+
+  // BYOS (Bring Your Own Storage: Local / Database / Supabase)
+  getStorageSettings: () =>
+    requestJson<{ settings: PublicStorageSettings }>('/api/byos/settings'),
+  testSupabaseStorage: (body: {
+    projectUrl: string;
+    bucket: string;
+    apiKey?: string;
+    folderPrefix?: string;
+    isPublic?: boolean;
+  }) =>
+    requestJson<SupabaseTestResult>('/api/byos/test', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  saveStorageSettings: (body: {
+    mode: StorageMode;
+    supabase?: {
+      projectUrl: string;
+      bucket: string;
+      apiKey?: string;
+      folderPrefix?: string;
+      isPublic?: boolean;
+    };
+  }) =>
+    requestJson<{ ok: boolean; settings: PublicStorageSettings }>('/api/byos/settings', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  deleteStorageSettings: () =>
+    requestJson<{ ok: boolean; settings: PublicStorageSettings }>('/api/byos/settings', {
       method: 'DELETE',
     }),
   runSampleNoteTaker: () =>

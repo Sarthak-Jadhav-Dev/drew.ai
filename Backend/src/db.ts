@@ -1,17 +1,24 @@
 import mongoose from 'mongoose';
 import { LectureModel, type StoredLecture } from './models/lectureModel.js';
+import { PdfAssetModel, type StoredPdfAsset } from './models/pdfAssetModel.js';
 import {
   PipelineJobModel,
   type PipelineJobRecord,
   type PipelineJobSummary,
 } from './models/pipelineJobModel.js';
-import { UserModel, type StoredUser, type UserAiSettings } from './models/userModel.js';
+import {
+  UserModel,
+  type StoredUser,
+  type UserAiSettings,
+  type UserStorageSettings,
+} from './models/userModel.js';
 import type { ExportRecord } from './modules/renderer/types.js';
 
 let usingMongo = false;
 const memoryLectures = new Map<string, StoredLecture>();
 const memoryUsers = new Map<string, StoredUser>();
 const memoryJobs = new Map<string, PipelineJobRecord>();
+const memoryPdfAssets = new Map<string, StoredPdfAsset>();
 
 export async function connectDatabase(): Promise<'mongodb' | 'in-memory'> {
   const uri = process.env.MONGODB_URI?.trim();
@@ -95,6 +102,119 @@ export async function updateUserAiSettings(
   const next: StoredUser = { ...existing, aiSettings, updated_at };
   memoryUsers.set(userId, next);
   return next;
+}
+
+export async function updateUserStorageSettings(
+  userId: string,
+  storageSettings: UserStorageSettings | null
+): Promise<StoredUser | null> {
+  const updated_at = new Date().toISOString();
+  if (usingMongo) {
+    const doc = await UserModel.findOneAndUpdate(
+      { id: userId },
+      { $set: { storageSettings, updated_at } },
+      { new: true, lean: true }
+    );
+    return (doc as unknown as StoredUser) ?? null;
+  }
+  const existing = memoryUsers.get(userId);
+  if (!existing) return null;
+  const next: StoredUser = { ...existing, storageSettings, updated_at };
+  memoryUsers.set(userId, next);
+  return next;
+}
+
+/* ======================================
+ * PDF Assets (MongoDB + memory fallback)
+ * ====================================== */
+
+export async function savePdfAsset(asset: StoredPdfAsset): Promise<StoredPdfAsset> {
+  if (usingMongo) {
+    await PdfAssetModel.findOneAndUpdate(
+      { userId: asset.userId, file: asset.file },
+      asset,
+      { upsert: true, new: true, lean: true }
+    );
+    return asset;
+  }
+  memoryPdfAssets.set(`${asset.userId}::${asset.file}`, asset);
+  return asset;
+}
+
+export async function getPdfAssetByFile(
+  userId: string,
+  file: string
+): Promise<StoredPdfAsset | null> {
+  if (usingMongo) {
+    const doc = await PdfAssetModel.findOne({ userId, file }).lean();
+    return (doc as unknown as StoredPdfAsset) ?? null;
+  }
+  return memoryPdfAssets.get(`${userId}::${file}`) ?? null;
+}
+
+export async function findCachedDbPdfAsset(
+  userId: string,
+  lectureSlug: string,
+  sourceHash: string,
+  templateId: string
+): Promise<StoredPdfAsset | null> {
+  if (usingMongo) {
+    const doc = await PdfAssetModel.findOne({
+      userId,
+      lecture_slug: lectureSlug,
+      source_render_doc_hash: sourceHash,
+      template_id: templateId,
+    })
+      .sort({ version: -1 })
+      .lean();
+    return (doc as unknown as StoredPdfAsset) ?? null;
+  }
+  const matches = [...memoryPdfAssets.values()]
+    .filter(
+      (a) =>
+        a.userId === userId &&
+        a.lecture_slug === lectureSlug &&
+        a.source_render_doc_hash === sourceHash &&
+        a.template_id === templateId
+    )
+    .sort((a, b) => b.version - a.version);
+  return matches[0] ?? null;
+}
+
+export async function getNextDbPdfVersion(userId: string, lectureSlug: string): Promise<number> {
+  if (usingMongo) {
+    const doc = await PdfAssetModel.findOne({ userId, lecture_slug: lectureSlug })
+      .sort({ version: -1 })
+      .select({ version: 1 })
+      .lean();
+    return ((doc as unknown as { version?: number } | null)?.version ?? 0) + 1;
+  }
+  let maxVersion = 0;
+  for (const asset of memoryPdfAssets.values()) {
+    if (asset.userId === userId && asset.lecture_slug === lectureSlug) {
+      maxVersion = Math.max(maxVersion, asset.version);
+    }
+  }
+  return maxVersion + 1;
+}
+
+export async function listPdfAssetsByUser(
+  userId: string,
+  lectureSlug?: string
+): Promise<ExportRecord[]> {
+  if (usingMongo) {
+    const filter: Record<string, unknown> = { userId };
+    if (lectureSlug) filter.lecture_slug = lectureSlug;
+    const docs = await PdfAssetModel.find(filter)
+      .sort({ created_at: -1 })
+      .select({ record: 1 })
+      .lean();
+    return (docs as unknown as Array<{ record: ExportRecord }>).map((d) => d.record);
+  }
+  return [...memoryPdfAssets.values()]
+    .filter((a) => a.userId === userId && (!lectureSlug || a.lecture_slug === lectureSlug))
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))
+    .map((a) => a.record);
 }
 
 /* ==============================
@@ -275,4 +395,5 @@ export function _clearInMemoryStoreForTests(): void {
   memoryLectures.clear();
   memoryUsers.clear();
   memoryJobs.clear();
+  memoryPdfAssets.clear();
 }

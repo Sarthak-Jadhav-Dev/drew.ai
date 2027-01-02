@@ -61,24 +61,32 @@ export function stripFillerWords(text: string): string {
 }
 
 const PURE_GREETING_OR_FILLER_RE =
-  /^(?:hey|hi|hello|yo|greetings|good\s+(?:morning|afternoon|evening)|welcome\s+(?:back|everyone|guys|to)|what'?s\s+up|how(?:'s|\s+is)\s+it\s+going|hope\s+you(?:'re|\s+are)\s+doing\s+well|thanks?\s+for\s+watching|thank\s+you\s+(?:so\s+much\s+)?for\s+watching|see\s+you\s+(?:in\s+the\s+next|next\s+time|soon)|don'?t\s+forget\s+to\s+(?:like|subscribe|hit)|subscribe\s+to|like\s+and\s+subscribe|okay(?:\s*,?\s*(?:so|now|then))?|alright(?:\s*,?\s*(?:so|now))?|let'?s\s+(?:get\s+started|jump\s+(?:right\s+)?in|dive\s+in|move\s+(?:on|forward)|continue)|with\s+this,?\s+we|moving\s+on(?:\s+to\s+the\s+next)?|does\s+that\s+make\s+sense|are\s+you\s+with\s+me|any\s+questions\??|got\s+it\??|clear\??|right\??|bye(?:\s+everyone)?|take\s+care)[.?!,\s]*$/i;
+  /^(?:(?:hey|hi|hello|yo|greetings|good\s+(?:morning|afternoon|evening))\b.*|welcome\s+(?:back|everyone|guys|to(?:\s+the\s+channel|\s+this\s+video)?)(?:\s+(?:everyone|guys|folks|friends|to\s+the\s+channel|to\s+this\s+video))?|what'?s\s+up(?:\s+everyone|\s+guys)?|how(?:'s|\s+is)\s+it\s+going|hope\s+you(?:'re|\s+are)\s+doing\s+(?:well|great)|thanks?\s+for\s+watching|thank\s+you\s+(?:so\s+much\s+)?for\s+watching|see\s+you\s+(?:in\s+the\s+next(?:\s+one|\s+video)?|next\s+time|soon)|don'?t\s+forget\s+to\s+(?:like|subscribe|hit|share|comment).*|subscribe\s+to.*|like\s+and\s+subscribe.*|okay(?:\s*,?\s*(?:so|now|then))?|alright(?:\s*,?\s*(?:so|now))?|let'?s\s+(?:get\s+started|jump\s+(?:right\s+)?in|dive\s+in|move\s+(?:on|forward)|continue)|with\s+this,?\s+we(?:\s+can\s+move\s+on)?|moving\s+on(?:\s+to\s+the\s+next)?|does\s+that\s+make\s+sense|are\s+you\s+with\s+me|any\s+questions|got\s+it|clear|right|bye(?:\s+everyone)?|take\s+care)[.?!,\s]*$/i;
 
 const LEADING_FILLER_CLAUSE_RE =
-  /^(?:(?:hey|hi|hello|welcome(?:\s+back)?)\s+(?:everyone|guys|all|folks|friends)[,!.\s]*|(?:how(?:'s|\s+is)\s+it\s+going|hope\s+you(?:'re|\s+are)\s+doing\s+(?:well|great))[?!.,\s]*|(?:okay|ok|alright|so|now|well|right|yeah|great|awesome|cool)\s*[?!.,]+\s*|(?:let'?s\s+move\s+(?:forward|on)|moving\s+forward|with\s+this,?\s+we(?:'ll|\s+will)?|in\s+this\s+video,?\s+(?:we(?:'ll|\s+will)|i(?:'ll|\s+will)))[,!.\s]*)+/i;
+  /^(?:(?:hey|hi|hello|welcome(?:\s+back)?)\s+(?:everyone|guys|all|folks|friends|to\s+the\s+channel|to\s+this\s+video)[,!.\s]*|(?:how(?:'s|\s+is)\s+it\s+going|hope\s+you(?:'re|\s+are)\s+doing\s+(?:well|great))[?!.,\s]*|(?:okay|ok|alright|so|now|well|right|yeah|great|awesome|cool)\s*[?!.,]+\s*|(?:let'?s\s+move\s+(?:forward|on)|moving\s+forward|with\s+this,?\s+we(?:'ll|\s+will)?|look\s+at\s+(?:the\s+)?(?:next\s+part|runtime\s+behavior)|in\s+this\s+video,?\s+(?:we(?:'ll|\s+will)|i(?:'ll|\s+will)))[,!.\s]*)+/i;
 
 /**
- * True when a sentence is pure conversational greeting, sign-off, channel promo,
- * or transition chatter carrying zero instructional content.
+ * True when a sentence (or every sentence inside a short string) is pure conversational
+ * greeting, sign-off, channel promo, or transition chatter carrying zero instructional content.
  */
 export function isFillerOrGreetingSentence(text: string): boolean {
   const cleaned = stripFillerWords(text).replace(/\s+/g, ' ').trim();
   if (!cleaned) return true;
   if (PURE_GREETING_OR_FILLER_RE.test(cleaned)) return true;
 
-  // After stripping leading greeting/transition clauses, check if anything substantive remains
+  // Handle multi-sentence strings passed to the helper (e.g. "Thanks for watching! Don't forget to subscribe.")
+  const parts = cleaned.split(/(?<=[.?!])\s+/).filter(Boolean);
+  if (parts.length > 1) {
+    return parts.every((p) => isFillerOrGreetingSentence(p));
+  }
+
+  // After stripping leading greeting/transition clauses and promo phrases, check if anything substantive remains
   const remainder = cleaned
     .replace(LEADING_FILLER_CLAUSE_RE, '')
-    .replace(/\b(please\s+)?(?:like|share|subscribe|hit\s+the\s+bell|comment\s+below|check\s+the\s+link)\b[^.?!]*/gi, '')
+    .replace(/\b(?:please\s+)?(?:don'?t\s+forget\s+to\s+)?(?:like|share|subscribe|hit\s+the\s+bell|comment\s+below|check\s+the\s+link)\b[^.?!]*/gi, '')
+    .replace(/\b(?:thanks?|thank\s+you)\s+(?:so\s+much\s+)?for\s+watching\b[^.?!]*/gi, '')
+    .replace(/\bsee\s+you\s+(?:in\s+the\s+next(?:\s+one|\s+video)?|next\s+time|soon)\b[^.?!]*/gi, '')
     .replace(/[.?!,:;\-\s]+/g, ' ')
     .trim();
 

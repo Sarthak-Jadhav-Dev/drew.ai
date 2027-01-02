@@ -1,7 +1,7 @@
 import { PageNoteSchema, } from './types.js';
-import { CONFLICT_RESOLVER_SYSTEM_PROMPT, DIAGRAM_SPECIALIST_SYSTEM_PROMPT, NOTES_WORKER_SYSTEM_PROMPT, } from './prompts/notesWorkerPrompt.js';
-import { buildFallbackMermaidCode, sanitizeMermaidCode, WorkerConceptBlockSchema, } from './workerTypes.js';
-import { computeDeterministicEmbedding, extractKeywords, formatTimestamp, normalizeTranscriptForPrompt, stripFillerWords, tokenOverlapRatio, } from './utils.js';
+import { CONFLICT_RESOLVER_SYSTEM_PROMPT, DIAGRAM_SPECIALIST_SYSTEM_PROMPT, ENRICHMENT_SYSTEM_PROMPT, NOTES_WORKER_SYSTEM_PROMPT, } from './prompts/notesWorkerPrompt.js';
+import { buildFallbackMermaidCode, sanitizeMermaidCode, WorkerBlockTypeSchema, WorkerConceptBlockSchema, } from './workerTypes.js';
+import { computeDeterministicEmbedding, extractKeywords, formatTimestamp, isFillerOrGreetingSentence, isTranscriptFragmentHeading, normalizeTranscriptForPrompt, stripFillerWords, stripLeadingConversationalFiller, tokenOverlapRatio, } from './utils.js';
 /**
  * Thrown on transient upstream LLM failures (429, 5xx, timeouts) when `strictCheckpoint` is enabled,
  * so the orchestrator can persist the per-page checkpoint and pause instead of silently degrading.
@@ -42,9 +42,57 @@ export function formatPreviousPageSummary(note) {
     }
     return lines.join('\n');
 }
+const VALID_WORKER_BLOCK_TYPES = new Set([
+    'definition',
+    'history',
+    'behavior',
+    'example',
+    'procedure',
+    'correction',
+    'aside',
+    'continuation',
+]);
+function normalizeBlockType(raw) {
+    if (typeof raw !== 'string')
+        return undefined;
+    const v = raw.toLowerCase().trim().replace(/[\s/]+/g, '_');
+    if (VALID_WORKER_BLOCK_TYPES.has(v))
+        return v;
+    if (v.includes('hist') || v.includes('event') || v.includes('origin') || v.includes('timeline'))
+        return 'history';
+    if (v.includes('behav') || v.includes('scenario'))
+        return 'behavior';
+    if (v.includes('proc') || v.includes('step') || v.includes('setup') || v.includes('install'))
+        return 'procedure';
+    if (v.includes('exam') || v.includes('worked') || v.includes('case'))
+        return 'example';
+    if (v.includes('corr'))
+        return 'correction';
+    if (v.includes('aside') || v.includes('tip') || v.includes('warn'))
+        return 'aside';
+    if (v.includes('def'))
+        return 'definition';
+    if (v.includes('cont'))
+        return 'continuation';
+    return undefined;
+}
+function sanitizeConceptHeading(rawTopic, notesText, fallbackPage) {
+    const cleaned = stripLeadingConversationalFiller(rawTopic)
+        .replace(/^["'`]+|["'`]+$/g, '')
+        .replace(/[.?!,:;]+$/g, '')
+        .trim();
+    if (cleaned.length >= 3 && !isTranscriptFragmentHeading(cleaned)) {
+        return cleaned;
+    }
+    const kws = extractKeywords(notesText, 3).map((w) => w.charAt(0).toUpperCase() + w.slice(1));
+    if (kws.length > 0)
+        return kws.join(' & ');
+    return `Page ${fallbackPage} Concepts`;
+}
 /**
- * Defensively normalize worker LLM JSON responses (accepts top-level array, `{ blocks: [...] }`,
- * `{ concepts: [...] }`, `{ notes: [...] }`, or single block object).
+ * Defensively normalize worker LLM JSON responses (accepts `{ concept_outline, blocks: [...] }`,
+ * top-level array, `{ concepts: [...] }`, or single block object).
+ * Also filters out any filler-only blocks and repairs literal-first-line headings.
  */
 export function normalizeWorkerBlocksResponse(raw, fallbackPageNumber) {
     let list = null;
@@ -66,17 +114,19 @@ export function normalizeWorkerBlocksResponse(raw, fallbackPageNumber) {
         else if (obj.topic || obj.cue || Array.isArray(obj.notes))
             list = [obj];
     }
-    if (!list || list.length === 0)
+    if (!list)
         return null;
+    // Explicit empty blocks array means the LLM intentionally excluded a pure-filler segment
+    if (list.length === 0)
+        return [];
     const blocks = [];
     for (let i = 0; i < list.length; i++) {
         const item = list[i];
         if (!item || typeof item !== 'object')
             continue;
         const b = item;
-        const topic = pickString(b, ['topic', 'heading', 'title', 'name', 'concept']) ??
+        const rawTopic = pickString(b, ['topic', 'heading', 'title', 'name', 'concept']) ??
             `Page ${fallbackPageNumber} — Concept ${i + 1}`;
-        const cue = pickString(b, ['cue', 'question', 'prompt']) ?? `${topic} — how?`;
         const rawNotes = Array.isArray(b.notes)
             ? b.notes
             : typeof b.content_markdown === 'string'
@@ -86,29 +136,41 @@ export function normalizeWorkerBlocksResponse(raw, fallbackPageNumber) {
                     : [];
         const notes = rawNotes
             .map((n) => {
-            if (typeof n === 'string' && n.trim())
-                return n.trim();
+            if (typeof n === 'string' && n.trim()) {
+                const trimmed = n.trim();
+                // Preserve markdown tables intact; drop pure greeting/filler bullets
+                if (!trimmed.includes('|') && isFillerOrGreetingSentence(trimmed))
+                    return null;
+                return trimmed;
+            }
             if (n && typeof n === 'object') {
                 const no = n;
                 const txt = pickString(no, ['text', 'note', 'point', 'bullet']);
-                if (txt)
+                if (txt && (txt.includes('|') || !isFillerOrGreetingSentence(txt))) {
                     return { text: txt, uncertain: Boolean(no.uncertain) };
+                }
             }
             return null;
         })
             .filter((x) => x !== null);
         if (notes.length === 0)
             continue;
+        const notesText = notes.map((x) => (typeof x === 'string' ? x : x.text)).join(' ');
+        const topic = sanitizeConceptHeading(rawTopic, notesText, fallbackPageNumber);
+        const cue = pickString(b, ['cue', 'question', 'prompt']) ?? `${topic} — key idea?`;
+        const explicitType = normalizeBlockType(b.block_type ?? b.section_kind ?? b.type ?? b.category);
         const diagramPresent = Boolean(b.diagram_present);
         const diagramDesc = typeof b.diagram_description === 'string' && b.diagram_description.trim()
             ? b.diagram_description.trim()
             : null;
         const keyTerms = Array.isArray(b.key_terms)
             ? b.key_terms.filter((k) => typeof k === 'string' && k.trim().length > 0)
-            : extractKeywords(`${topic} ${notes.map((x) => (typeof x === 'string' ? x : x.text)).join(' ')}`, 4);
+            : extractKeywords(`${topic} ${notesText}`, 4);
+        const parsedType = explicitType ? WorkerBlockTypeSchema.safeParse(explicitType) : null;
         const parsed = WorkerConceptBlockSchema.safeParse({
             topic,
             cue,
+            ...(parsedType?.success ? { block_type: parsedType.data } : {}),
             notes,
             diagram_present: diagramPresent,
             diagram_description: diagramPresent ? diagramDesc : null,
@@ -117,7 +179,7 @@ export function normalizeWorkerBlocksResponse(raw, fallbackPageNumber) {
         if (parsed.success)
             blocks.push(parsed.data);
     }
-    return blocks.length > 0 ? blocks : null;
+    return blocks.length > 0 ? blocks : [];
 }
 export const STAGE4_SYSTEM_PROMPT = `You are a fast, diligent student transcribing and organizing a lecture in real time — NOT a summarizer.
 
@@ -332,41 +394,164 @@ class CostTracker {
         return this.totalCalls;
     }
 }
-function classifySentenceKind(text) {
+function classifySentenceBlockType(text) {
     const lower = text.toLowerCase();
-    if (/\b(exam|midterm|final|quiz|important|remember this|note that|don't forget|will be on the|aside|tip)\b/.test(lower)) {
+    // Explicit corrections first
+    if (/\b(actually,?\s+(?:let me|i mean|wait|no)|wait no|scratch that|let me rephrase|correction:|strictly requires)\b/.test(lower)) {
+        return 'correction';
+    }
+    // Event / history / origin / attribution
+    if (/\b(coined|popularized|introduced in|released in|invented by|created by|originated|first appeared|founded in|history of|\b(19|20)\d{2}\b|\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(?:19|20)\d{2}\b)\b/.test(lower)) {
+        return 'history';
+    }
+    // Procedural setup / install / config steps
+    if (/\b(create a folder|project folder|mkdir|venv|virtual\s*env|pip install|npm install|open (?:this|the) file|paste (?:this|the) code|install the sdk|run the command|set up|setup|environment variable|\.env|activate the)\b/.test(lower)) {
+        return 'procedure';
+    }
+    // Exam emphasis / spoken meta aside
+    if (/\b(on the exam|midterm|final exam|quiz|will be tested|remember this carefully|key takeaway)\b/.test(lower)) {
         return 'aside';
     }
-    if (/\b(for example|let's work through|worked example|suppose|consider|step 1|step one|problem:|calculate|solve|evaluate)\b/.test(lower)) {
+    // Concrete worked example
+    if (/\b(for example|let's work through|worked example|consider differentiating|evaluate d\/dx|step 1:|calculate|solve)\b/.test(lower)) {
         return 'example';
     }
-    if (/\b(is defined as|we define|definition|theorem|lemma|corollary|formula|rule states|equals|=|d\/dx|∫|∑|→)\b/.test(lower)) {
+    // Generalizable definition ONLY (NOT mere arrows!)
+    if (/\b(is defined as|we define|definition:|refers to|is the practice of|is a (?:pattern|scheme|framework|technique|concept|architecture|method|system|protocol|rule|law|theorem) (?:that|for|where|which)|means that)\b/.test(lower)) {
         return 'definition';
+    }
+    // Behavioral description of how a component/bot acts in a scenario
+    if (/\b(responds? with|when asked|when triggered|when the user|returns? a|handles?|calls? the tool|selects? a tool|executes? the|sends? a request|behaves?|acts? as|outputs? a)\b/.test(lower)) {
+        return 'behavior';
     }
     return 'continuation';
 }
-function inferHeadingTitle(text, fallbackPage, kind) {
-    const cleaned = stripFillerWords(text)
-        .replace(/^(now|so|next|today|first|second|finally),?\s+/i, '')
+function buildConceptHeading(text, blockType, fallbackPage) {
+    const cleaned = stripLeadingConversationalFiller(text)
+        .replace(/[.?!,:;]+$/g, '')
         .trim();
-    // Check for explicit "X is defined as" / "the X rule"
-    const defMatch = cleaned.match(/^([A-Z][A-Za-z0-9\s\-]{2,42}?)\s+(?:is defined as|states that|means|refers to|is the)\b/);
-    if (defMatch?.[1]) {
-        const suffix = kind === 'definition' ? ' — Definition' : kind === 'example' ? ' — Example' : '';
-        return `${defMatch[1].trim()}${suffix}`;
+    // Comparison pattern: split cleanly on "vs" (no regex backtracking or truncation)
+    if (/\bvs\.?\b/i.test(cleaned)) {
+        const firstSentence = cleaned.split(/[.!?;]/)[0] ?? cleaned;
+        const rawParts = firstSentence.split(/\s+vs\.?\s+/i);
+        if (rawParts.length >= 2) {
+            const cap = (w) => (w ? w.charAt(0).toUpperCase() + w.slice(1) : w);
+            const firstWords = rawParts[0]
+                .replace(/^(?:compare|comparing|between)\s+/i, '')
+                .trim()
+                .split(/\s+/)
+                .slice(-3);
+            const middleParts = rawParts.slice(1, -1).map((p) => p.trim().split(/\s+/).slice(0, 3).map(cap).join(' '));
+            const lastWords = rawParts[rawParts.length - 1]
+                .trim()
+                .split(/\s+/)
+                .slice(0, 3)
+                .filter((w) => !/^(?:is|are|was|were|and|or|to|for|with|in|on)$/i.test(w));
+            const formatted = [firstWords.map(cap).join(' '), ...middleParts, lastWords.map(cap).join(' ')]
+                .filter(Boolean)
+                .join(' vs ');
+            if (formatted.length >= 5)
+                return formatted;
+        }
     }
-    const words = cleaned.replace(/[.?!,:;]+$/g, '').split(/\s+/).slice(0, 7).join(' ');
-    if (words.length >= 4) {
-        const label = words.charAt(0).toUpperCase() + words.slice(1);
-        if (kind === 'example' && !/example/i.test(label))
-            return `Worked Example: ${label}`;
-        if (kind === 'aside' && !/exam|note|aside/i.test(label))
-            return `Instructor Aside: ${label}`;
-        if (kind === 'definition' && !/definition|rule|formula/i.test(label))
-            return `${label} (Definition)`;
-        return label;
+    // Explicit "X is defined as / is the practice of / was coined"
+    const subjMatch = cleaned.match(/^([A-Z][A-Za-z0-9\s\-&]{2,38}?)\s+(?:is defined as|is the practice of|refers to|was coined|coined|is a|uses|means|wraps)\b/);
+    if (subjMatch?.[1]) {
+        const subj = subjMatch[1].trim();
+        if (!isTranscriptFragmentHeading(subj)) {
+            if (blockType === 'history')
+                return `${subj}: Origin & Terminology`;
+            if (blockType === 'example')
+                return `Worked Example: ${subj}`;
+            if (blockType === 'correction')
+                return `Correction: ${subj}`;
+            if (blockType === 'procedure')
+                return `${subj}: Setup`;
+            return subj;
+        }
     }
-    return `Page ${fallbackPage} Notes`;
+    // Specialized fallback labels derived from top keywords (never literal transcript opening!)
+    const kws = extractKeywords(cleaned, 3).map((w) => w.charAt(0).toUpperCase() + w.slice(1));
+    if (kws.length > 0) {
+        const core = kws.slice(0, 2).join(' & ');
+        switch (blockType) {
+            case 'history':
+                return `${core}: Origin & Timeline`;
+            case 'procedure':
+                return `${core}: Setup & Steps`;
+            case 'behavior':
+                return `${core}: Runtime Behavior`;
+            case 'example':
+                return `Worked Example: ${core}`;
+            case 'correction':
+                return `Correction: ${core}`;
+            case 'aside':
+                return `Key Note: ${core}`;
+            case 'definition':
+                return core;
+            default:
+                return kws.join(' ');
+        }
+    }
+    return `Page ${fallbackPage} Concept`;
+}
+function tryBuildComparisonTable(sentences) {
+    const joined = sentences.join(' ');
+    if (!/\bvs\.?\b|\bversus\b|\bcompared to\b/i.test(joined))
+        return null;
+    // Split by sentence boundaries so commas inside descriptions ("loops, tools, and guardrails") stay intact
+    const items = [];
+    const rawClauses = joined.split(/(?<=[.!?;])\s+|;\s+/);
+    for (const clause of rawClauses) {
+        const m = clause
+            .trim()
+            .match(/^([A-Za-z][A-Za-z0-9\s-]{1,32}?)\s+(shapes?|supplies?|manages?|handles?|orchestrates?|focuses on|provides?|is for)\s+(.{6,140})$/i);
+        if (m?.[1] && m?.[2] && m?.[3]) {
+            const name = m[1].trim().replace(/^(?:compare|comparing|between)\s+/i, '');
+            if (isTranscriptFragmentHeading(name))
+                continue;
+            const what = `${m[2].trim()} ${m[3].trim()}`.replace(/[.,;]+$/, '');
+            items.push({
+                name: name.charAt(0).toUpperCase() + name.slice(1),
+                what: what.charAt(0).toUpperCase() + what.slice(1),
+                when: /multi-step|loop|tool|guardrail/i.test(what)
+                    ? 'Multi-step agentic workflows'
+                    : /context|info|data|ground/i.test(what)
+                        ? 'Grounding model with state/data'
+                        : /prompt|instruction|format/i.test(what)
+                            ? 'Directing single-turn outputs'
+                            : 'General use',
+            });
+        }
+    }
+    if (items.length < 2)
+        return null;
+    const rows = items.slice(0, 6).map((r) => `| ${r.name} | ${r.what} | ${r.when} |`);
+    return ['| Item | What it does | When to use |', '| --- | --- | --- |', ...rows].join('\n');
+}
+function condenseProceduralNotes(sentences) {
+    const joined = sentences.join(' ');
+    const parts = [];
+    if (/folder|directory|mkdir/i.test(joined))
+        parts.push('create a project directory');
+    if (/venv|virtual\s*env/i.test(joined))
+        parts.push('activate an isolated virtual environment');
+    if (/pip install|npm install|install (?:the )?(?:sdk|package)/i.test(joined))
+        parts.push('install the required SDK/dependencies');
+    if (/\.env|api key|environment variable/i.test(joined))
+        parts.push('configure API environment variables');
+    if (/paste|open (?:this|the) file/i.test(joined))
+        parts.push('add the starter entrypoint file');
+    if (parts.length > 0) {
+        return [`Setup: ${parts.join(', ')} to keep the runtime reproducible and isolated.`];
+    }
+    return [stripLeadingConversationalFiller(joined).slice(0, 180).trim()];
+}
+function paraphraseBullet(line) {
+    return stripLeadingConversationalFiller(line)
+        .replace(/\s+is\s+defined\s+as\s+/i, ' → ')
+        .replace(/^(?:basically|essentially|so basically|in other words|as i said),?\s+/i, '')
+        .trim();
 }
 function detectCallout(text) {
     const lower = text.toLowerCase();
@@ -425,7 +610,10 @@ export class DeterministicLocalProvider {
         }
         for (const s of sentences) {
             const corr = correctionByIdx.get(s.index);
-            const kind = corr ? 'correction' : classifySentenceKind(s.text);
+            const rawKind = corr ? 'correction' : classifySentenceBlockType(s.text);
+            const kind = rawKind === 'definition' || rawKind === 'example' || rawKind === 'aside' || rawKind === 'correction'
+                ? rawKind
+                : 'continuation';
             const prev = groups[groups.length - 1];
             if (!corr && prev && prev.kind === kind && prev.sentences.length < 6) {
                 prev.sentences.push(s);
@@ -529,7 +717,7 @@ export class DeterministicLocalProvider {
                     : group.kind === 'definition' || gIdx === 0
                         ? 'new_topic'
                         : 'continuation';
-            const headingTitle = inferHeadingTitle(combinedText, page.page_number, group.kind);
+            const headingTitle = buildConceptHeading(combinedText, group.kind, page.page_number);
             const links = isElaboration && bestConceptHit
                 ? [
                     {
@@ -623,46 +811,143 @@ export class DeterministicLocalProvider {
     }
     async runWorkerNoteCall(input) {
         this.tracker.record('worker_page_synthesis', Math.max(120, Math.ceil(input.transcript_segment.length / 4)), 0);
+        // Rule A: Strip greetings, intros, sign-offs, and conversational filler first
         const sentences = input.transcript_segment
             .split(/(?<=[.?!])\s+/)
             .map((s) => stripFillerWords(s))
+            .filter((s) => s.length > 0 && !isFillerOrGreetingSentence(s))
+            .map((s) => stripLeadingConversationalFiller(s))
             .filter(Boolean);
         if (sentences.length === 0) {
-            return [
-                {
-                    topic: `Page ${input.page_number} Notes`,
-                    cue: `Page ${input.page_number} — summary?`,
-                    notes: ['(No substantive speech content detected)'],
-                    diagram_present: false,
-                    diagram_description: null,
-                    key_terms: [],
-                },
-            ];
+            return [];
         }
-        const groups = [];
-        for (let i = 0; i < sentences.length; i += 4) {
-            groups.push(sentences.slice(i, i + 4));
+        const clusters = [];
+        for (let sIdx = 0; sIdx < sentences.length; sIdx++) {
+            const s = sentences[sIdx];
+            // Drop stray very-short transition lead-ins like "Look at runtime behavior." when followed by substantive text
+            if (/^(?:look at|let'?s look at|next is|now we(?:'ll|\s+will)?\s+look at)\b/i.test(s) && s.split(/\s+/).length <= 6) {
+                continue;
+            }
+            const bType = classifySentenceBlockType(s);
+            const sVec = computeDeterministicEmbedding(s, 128);
+            const isComparisonHeader = /\bvs\.?\b|\bversus\b/i.test(s);
+            const prevCluster = clusters[clusters.length - 1];
+            // Keep "X shapes/supplies/manages..." comparison rows attached to the preceding comparison cluster!
+            if (prevCluster?.isComparison &&
+                /^[A-Za-z][A-Za-z0-9\s-]{1,32}?\s+(?:shapes?|supplies?|manages?|handles?|orchestrates?|focuses on|provides?|is for)\s+/i.test(s)) {
+                prevCluster.sentences.push(s);
+                continue;
+            }
+            if (isComparisonHeader) {
+                clusters.push({ blockType: bType, sentences: [s], vec: sVec, isComparison: true });
+                continue;
+            }
+            // Merge into an existing cluster if same semantic topic & compatible block type
+            let bestCluster = null;
+            let bestSim = 0;
+            for (const c of clusters) {
+                if (c.isComparison)
+                    continue;
+                const compatible = c.blockType === bType ||
+                    (bType === 'continuation' && c.blockType !== 'history' && c.blockType !== 'procedure');
+                if (!compatible)
+                    continue;
+                // Never merge an event/history fact into a definition block (Rule D)
+                if (bType === 'history' && c.blockType !== 'history')
+                    continue;
+                const sim = c.vec.reduce((acc, v, i) => acc + v * (sVec[i] ?? 0), 0);
+                if (sim > bestSim) {
+                    bestSim = sim;
+                    bestCluster = c;
+                }
+            }
+            if (bestCluster && (bestSim >= 0.28 || (bestCluster === prevCluster && bestCluster.blockType === bType && bestCluster.sentences.length < 4))) {
+                bestCluster.sentences.push(s);
+                const merged = bestCluster.vec.map((v, i) => (v + (sVec[i] ?? 0)) / 2);
+                bestCluster.vec = merged;
+            }
+            else {
+                clusters.push({ blockType: bType, sentences: [s], vec: sVec });
+            }
         }
-        const diagramRe = /\b(diagram|figure|graph|waveform|bitstream|chart|plot|draw|sketch|architecture|circuit)\b/i;
-        return groups.map((group, gIdx) => {
-            const joined = group.join(' ');
+        const diagramRe = /\b(diagram|figure|graph|waveform|bitstream|chart|plot|draw|sketch|architecture|circuit|workflow|pipeline|flow)\b/i;
+        return clusters.map((cluster) => {
+            const joined = cluster.sentences.join(' ');
             const kws = extractKeywords(joined, 4);
-            // Reuse existing concept cue wording if a key term matches concept_index_hits
             const matchedHint = input.concept_index_hits.find((h) => joined.toLowerCase().includes(h.term.toLowerCase()));
-            const topic = matchedHint?.term
-                ? matchedHint.term.charAt(0).toUpperCase() + matchedHint.term.slice(1)
-                : inferHeadingTitle(joined, input.page_number, classifySentenceKind(joined));
-            const cue = matchedHint?.cue ?? `${topic.split(' ').slice(0, 4).join(' ')} — how?`;
-            const hasDiagram = diagramRe.test(joined);
+            // Rule E: Concept-named heading (never literal transcript opening)
+            const topic = buildConceptHeading(joined, cluster.blockType, input.page_number);
+            const cue = matchedHint?.cue ?? `${topic.split(/[:—]/)[0].trim()} — key idea?`;
+            // Rule F: Detect comparison tables; Rule G: condense procedural setup
+            const comparisonTable = tryBuildComparisonTable(cluster.sentences);
+            const notes = comparisonTable
+                ? [comparisonTable]
+                : cluster.blockType === 'procedure'
+                    ? condenseProceduralNotes(cluster.sentences)
+                    : cluster.sentences.slice(0, 4).map(paraphraseBullet).filter(Boolean);
+            const hasDiagram = diagramRe.test(joined) || (cluster.blockType === 'behavior' && /→|then|selects.*executes/i.test(joined));
             return {
-                topic: topic || `Page ${input.page_number} — Part ${gIdx + 1}`,
+                topic,
                 cue,
-                notes: group.map((line) => line.replace(/\s+is\s+defined\s+as\s+/i, ' → ')),
+                block_type: cluster.blockType,
+                notes,
                 diagram_present: hasDiagram,
-                diagram_description: hasDiagram ? `Visual referenced in: ${group[0].slice(0, 110)}` : null,
+                diagram_description: hasDiagram ? `${topic} flow` : null,
                 key_terms: kws,
             };
         });
+    }
+    async runEnrichmentCall(blocks) {
+        this.tracker.record('optional_enrichment', 60 * Math.max(1, blocks.length), 0);
+        const suggestions = [];
+        for (const b of blocks) {
+            const lower = `${b.heading} ${b.content_markdown}`.toLowerCase();
+            let tip = null;
+            let pitfall = null;
+            let mermaid_code = null;
+            let diagram_caption = null;
+            if (b.block_type === 'definition' && /harness/.test(lower)) {
+                tip = 'Separate prompt tuning from harness design—model upgrades rarely fix missing tool state or retry guardrails.';
+                pitfall = 'Overloading the system prompt with workflow logic instead of enforcing it in harness code.';
+            }
+            else if (b.block_type === 'definition' && /context/.test(lower)) {
+                tip = 'Retrieve only the minimal context slice needed for the current step to avoid dilution.';
+            }
+            else if (b.block_type === 'procedure' && /venv|sdk|install/.test(lower)) {
+                pitfall = 'Installing packages globally can cause version conflicts across agent projects.';
+            }
+            else if (b.block_type === 'example' || b.block_type === 'behavior') {
+                pitfall = 'Validate tool inputs and error paths explicitly so a failed call does not silently derail the loop.';
+            }
+            else if (b.block_type === 'definition' && /chain rule|derivative/.test(lower)) {
+                pitfall = 'Forgetting to multiply by the inner derivative g\'(x) is the most common exam error.';
+            }
+            // Suggest a compact flow diagram for multi-step blocks without an existing Mermaid chart
+            if (!b.has_mermaid && (b.block_type === 'procedure' || b.block_type === 'behavior' || /\bstep\s*1\b|1\.\s+.+2\.\s+/i.test(b.content_markdown))) {
+                const steps = b.content_markdown
+                    .split(/\n|→|,/)
+                    .map((s) => s.replace(/^[-•*\d.)>\s]+/, '').trim())
+                    .filter((s) => s.length >= 4 && !s.startsWith('|'))
+                    .slice(0, 5);
+                if (steps.length >= 2) {
+                    mermaid_code = buildFallbackMermaidCode({
+                        diagram_description: b.heading,
+                        flow: steps,
+                    });
+                    diagram_caption = `Flow: ${b.heading}`;
+                }
+            }
+            if (tip || pitfall || mermaid_code) {
+                suggestions.push({
+                    block_index: b.block_index,
+                    tip,
+                    pitfall,
+                    mermaid_code,
+                    diagram_caption,
+                });
+            }
+        }
+        return suggestions;
     }
     async runDiagramSpecialist(input) {
         this.tracker.record('diagram_specialist', 90, 0);
@@ -938,9 +1223,9 @@ export class OpenRouterProvider {
         // Dynamic segment placed last for prompt-cache friendliness
         userPayload.transcript_segment = input.transcript_segment;
         try {
-            const raw = await this.chatJson('worker_page_synthesis', this.config.model, NOTES_WORKER_SYSTEM_PROMPT, JSON.stringify(userPayload), 0, true);
+            const raw = await this.chatJson('worker_page_synthesis', this.config.model, NOTES_WORKER_SYSTEM_PROMPT, JSON.stringify(userPayload), 0, false);
             const normalized = normalizeWorkerBlocksResponse(raw, input.page_number);
-            if (normalized)
+            if (normalized !== null)
                 return normalized;
             console.warn(`[worker] Non-conforming worker JSON on page ${input.page_number}; falling back to deterministic extraction.`);
             return this.fallback.runWorkerNoteCall(input);
@@ -949,6 +1234,19 @@ export class OpenRouterProvider {
             if (this.config.strictCheckpoint && err instanceof RetryableLLMError)
                 throw err;
             return this.fallback.runWorkerNoteCall(input);
+        }
+    }
+    async runEnrichmentCall(blocks) {
+        if (blocks.length === 0)
+            return [];
+        try {
+            const res = await this.chatJson('optional_enrichment', this.config.fastModel, ENRICHMENT_SYSTEM_PROMPT, JSON.stringify({ blocks }), 0);
+            return Array.isArray(res.enrichments) ? res.enrichments : [];
+        }
+        catch (err) {
+            // Enrichment is strictly optional and additive — never abort or lose core notes on failure
+            console.warn('[enrichment] Optional enrichment pass failed; keeping clean core notes:', err instanceof Error ? err.message : err);
+            return [];
         }
     }
     async runDiagramSpecialist(input) {

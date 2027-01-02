@@ -10,8 +10,10 @@ import {
   findUserById,
   getDbMode,
   getLectureById,
+  getPdfAssetByFile,
   getPipelineJobById,
   listLectures,
+  listPdfAssetsByUser,
   listPipelineJobs,
   saveLecture,
   savePipelineJob,
@@ -21,6 +23,11 @@ import {
   decryptApiKey,
   type ByokProviderId,
 } from '../services/byok.js';
+import {
+  downloadPdfFromSupabase,
+  persistExportForUser,
+} from '../services/byos.js';
+import { slugify } from '../modules/note-taker/utils.js';
 import { DEFAULT_NOTE_TAKER_CONFIG } from '../modules/note-taker/types.js';
 import { requireAuth, type AuthenticatedRequest } from '../middleware/auth.js';
 import type { StoredLecture } from '../models/lectureModel.js';
@@ -551,17 +558,24 @@ apiRouter.post('/pipeline/run', requireAuth, async (req: AuthenticatedRequest, r
     let exportError: string | null = null;
     if (exportPdf) {
       try {
+        const user = await findUserById(userId);
         const record = await track('pdf_rendering', () =>
-          renderLectureToPdf(lecture.render_document, {
+          persistExportForUser({
+            userId,
+            storageSettings: user?.storageSettings,
+            renderDocument: lecture.render_document,
             templateId: preview.selection.template_id,
             exportsDir: EXPORTS_DIR(),
           })
         );
         await appendLectureExport(lecture.id, userId, record);
         lecture.exports.unshift(record);
+        const downloadUrl =
+          record.storage_url ||
+          `/api/exports/${encodeURIComponent(record.file)}${record.storage_mode && record.storage_mode !== 'local' ? `?storage=${record.storage_mode}` : ''}`;
         pdfExport = {
           ...record,
-          download_url: `/api/exports/${encodeURIComponent(record.file)}`,
+          download_url: downloadUrl,
         };
       } catch (err) {
         exportError = err instanceof Error ? err.message : 'PDF export failed.';
@@ -695,7 +709,11 @@ apiRouter.post('/renderer/export', requireAuth, async (req: AuthenticatedRequest
     const templateId = templateIdRaw ? TemplateIdSchema.parse(templateIdRaw) : undefined;
     const skipCache = Boolean(req.body?.skip_cache);
 
-    const record = await renderLectureToPdf(renderDoc, {
+    const user = await findUserById(req.user!.id);
+    const record = await persistExportForUser({
+      userId: req.user!.id,
+      storageSettings: user?.storageSettings,
+      renderDocument: renderDoc,
       templateId,
       exportsDir: EXPORTS_DIR(),
       skipCache,
@@ -705,9 +723,13 @@ apiRouter.post('/renderer/export', requireAuth, async (req: AuthenticatedRequest
       await appendLectureExport(lectureId, req.user!.id, record);
     }
 
+    const downloadUrl =
+      record.storage_url ||
+      `/api/exports/${encodeURIComponent(record.file)}${record.storage_mode && record.storage_mode !== 'local' ? `?storage=${record.storage_mode}` : ''}`;
+
     res.status(record.cached ? 200 : 201).json({
       ...record,
-      download_url: `/api/exports/${encodeURIComponent(record.file)}`,
+      download_url: downloadUrl,
     });
   } catch (err) {
     if (err instanceof RenderValidationError) {
@@ -722,21 +744,71 @@ apiRouter.post('/renderer/export', requireAuth, async (req: AuthenticatedRequest
   }
 });
 
-apiRouter.get('/exports', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+apiRouter.get('/exports', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   const title = typeof req.query.title === 'string' ? req.query.title : undefined;
-  const records = listExportsForLecture(EXPORTS_DIR(), title).map((r) => ({
+  const slug = title ? slugify(title) : undefined;
+  const localRecords = listExportsForLecture(EXPORTS_DIR(), title).map((r) => ({
     ...r,
+    storage_mode: r.storage_mode ?? ('local' as const),
     download_url: `/api/exports/${encodeURIComponent(r.file)}`,
   }));
-  res.json({ exports: records });
+  const dbRecords = (await listPdfAssetsByUser(req.user!.id, slug)).map((r) => ({
+    ...r,
+    download_url: `/api/exports/${encodeURIComponent(r.file)}?storage=database`,
+  }));
+  res.json({ exports: [...dbRecords, ...localRecords] });
 });
 
-apiRouter.get('/exports/:filename', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+apiRouter.get('/exports/:filename', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   const filename = path.basename(String(req.params.filename));
   if (!filename.endsWith('.pdf')) {
     res.status(400).json({ error: 'Only PDF exports can be downloaded.' });
     return;
   }
+
+  const storageHint = typeof req.query.storage === 'string' ? req.query.storage : '';
+
+  // 1. Database-stored PDF (MongoDB / memory fallback)
+  if (storageHint === 'database' || !storageHint) {
+    const dbAsset = await getPdfAssetByFile(req.user!.id, filename);
+    if (dbAsset) {
+      const pdfBuf = Buffer.from(dbAsset.data_base64, 'base64');
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `inline; filename="${filename}"`);
+      res.send(pdfBuf);
+      return;
+    }
+  }
+
+  // 2. Supabase BYOS-stored PDF (proxied securely with user's encrypted key)
+  if (storageHint === 'supabase') {
+    try {
+      const user = await findUserById(req.user!.id);
+      const sbConfig = user?.storageSettings?.supabase;
+      if (!sbConfig) {
+        res.status(404).json({ error: 'Supabase storage is not configured for this account.' });
+        return;
+      }
+      const prefix = sbConfig.folderPrefix ? `${sbConfig.folderPrefix}/` : '';
+      const objectPath = `${prefix}${filename}`;
+      const pdfBuf = await downloadPdfFromSupabase({ config: sbConfig, objectPath });
+      if (!pdfBuf) {
+        res.status(404).json({ error: 'PDF file not found in Supabase bucket.' });
+        return;
+      }
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `inline; filename="${filename}"`);
+      res.send(pdfBuf);
+      return;
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Failed to fetch PDF from Supabase Storage.',
+      });
+      return;
+    }
+  }
+
+  // 3. Local server filesystem fallback
   const filePath = path.join(EXPORTS_DIR(), filename);
   if (!fs.existsSync(filePath)) {
     res.status(404).json({ error: 'Export file not found.' });

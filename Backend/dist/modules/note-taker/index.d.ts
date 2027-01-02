@@ -48,6 +48,7 @@ export * from './workerTypes.js';
 export { RetryableLLMError, formatPreviousPageSummary, normalizeWorkerBlocksResponse };
 export { compileRenderDocument } from './exportCompiler.js';
 export { runBatchContextPrep } from './stages/batchContextPrep.js';
+export { runOptionalEnrichmentPass } from './stages/optionalEnrichment.js';
 export { runParallelMapWorkers } from './stages/parallelMapWorkers.js';
 export { runStructuredReduce } from './stages/structuredReduce.js';
 export { runStage0Ingest } from './stages/stage0Ingest.js';

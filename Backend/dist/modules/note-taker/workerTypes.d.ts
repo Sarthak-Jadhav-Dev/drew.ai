@@ -48,11 +48,17 @@ export declare function buildFallbackMermaidCode(detail: {
     flow?: string[];
 }): string | null;
 /**
- * Exact output shape defined by Prompts/Notes-Prompt.txt.
+ * Block-type labels enforced during core generation (Step 1D).
+ */
+export declare const WorkerBlockTypeSchema: z.ZodEnum<["definition", "history", "behavior", "example", "procedure", "correction", "aside", "continuation"]>;
+export type WorkerBlockType = z.infer<typeof WorkerBlockTypeSchema>;
+/**
+ * Exact output shape for a concept block produced by a core generation worker.
  */
 export declare const WorkerConceptBlockSchema: z.ZodObject<{
     topic: z.ZodString;
     cue: z.ZodString;
+    block_type: z.ZodOptional<z.ZodEnum<["definition", "history", "behavior", "example", "procedure", "correction", "aside", "continuation"]>>;
     notes: z.ZodDefault<z.ZodArray<z.ZodUnion<[z.ZodString, z.ZodObject<{
         text: z.ZodString;
         uncertain: z.ZodOptional<z.ZodBoolean>;
@@ -95,6 +101,7 @@ export declare const WorkerConceptBlockSchema: z.ZodObject<{
     })[];
     diagram_present: boolean;
     key_terms: string[];
+    block_type?: "continuation" | "correction" | "definition" | "history" | "behavior" | "example" | "procedure" | "aside" | undefined;
     diagram_detail?: {
         diagram_description: string;
         elements: string[];
@@ -106,6 +113,7 @@ export declare const WorkerConceptBlockSchema: z.ZodObject<{
     topic: string;
     cue: string;
     diagram_description?: string | null | undefined;
+    block_type?: "continuation" | "correction" | "definition" | "history" | "behavior" | "example" | "procedure" | "aside" | undefined;
     notes?: (string | {
         text: string;
         uncertain?: boolean | undefined;
@@ -121,6 +129,24 @@ export declare const WorkerConceptBlockSchema: z.ZodObject<{
     } | null | undefined;
 }>;
 export type WorkerConceptBlock = z.infer<typeof WorkerConceptBlockSchema>;
+/**
+ * Additive enrichment suggestion emitted by Step 2 (optional post-pass).
+ * Never mutates core block text, headings, or classification.
+ */
+export interface EnrichmentSuggestion {
+    block_index: number;
+    tip?: string | null;
+    pitfall?: string | null;
+    mermaid_code?: string | null;
+    diagram_caption?: string | null;
+}
+export interface EnrichmentBlockInput {
+    block_index: number;
+    heading: string;
+    block_type: WorkerBlockType;
+    content_markdown: string;
+    has_mermaid: boolean;
+}
 export interface ConceptHintItem {
     term: string;
     cue: string;

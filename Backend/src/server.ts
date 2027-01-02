@@ -5,6 +5,7 @@ import { connectDatabase } from './db.js';
 import { apiRouter } from './routes/api.js';
 import { authRouter } from './routes/auth.js';
 import { byokRouter } from './routes/byok.js';
+import { byosRouter } from './routes/byos.js';
 import { startKeepAlive } from './utils/keepAlive.js';
 
 const PORT = Number(process.env.PORT) || 5000;
@@ -21,6 +22,7 @@ app.use(express.json({ limit: '15mb' }));
 
 app.use('/api/auth', authRouter);
 app.use('/api/byok', byokRouter);
+app.use('/api/byos', byosRouter);
 app.use('/api', apiRouter);
 
 app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {

@@ -2,6 +2,7 @@ import { compileRenderDocument } from './exportCompiler.js';
 import { DeterministicLocalProvider, RetryableLLMError, createLLMProvider, formatPreviousPageSummary, normalizeWorkerBlocksResponse, } from './llmProvider.js';
 import { track } from '../../utils/stageTimer.js';
 import { runBatchContextPrep } from './stages/batchContextPrep.js';
+import { runOptionalEnrichmentPass } from './stages/optionalEnrichment.js';
 import { runParallelMapWorkers } from './stages/parallelMapWorkers.js';
 import { runStage0Ingest } from './stages/stage0Ingest.js';
 import { runStage1Segmentation } from './stages/stage1Segment.js';
@@ -141,6 +142,12 @@ export async function runNoteTakerPipeline(rawInput, options = {}) {
         provider,
         config,
     }));
+    // 5.5 Optional Additive Enrichment Layer (toggleable via config.enableEnrichment)
+    const enrichment = await runOptionalEnrichmentPass({
+        pageNotes: reduced.page_notes,
+        provider,
+        config,
+    });
     // 6. Export Compiler -> strict Module 2 RenderDocument JSON (zero LLM)
     const renderDocument = await track('merge_export_compiler', () => compileRenderDocument({
         title,
@@ -148,7 +155,7 @@ export async function runNoteTakerPipeline(rawInput, options = {}) {
         date,
         duration_seconds: durationSeconds,
         timestamp_confidence: timestampConfidence,
-        page_notes: reduced.page_notes,
+        page_notes: enrichment.page_notes,
         concepts: reduced.concepts,
         corrections: reduced.corrections,
         drift_reports: reduced.drift_reports,
@@ -185,6 +192,7 @@ export * from './workerTypes.js';
 export { RetryableLLMError, formatPreviousPageSummary, normalizeWorkerBlocksResponse };
 export { compileRenderDocument } from './exportCompiler.js';
 export { runBatchContextPrep } from './stages/batchContextPrep.js';
+export { runOptionalEnrichmentPass } from './stages/optionalEnrichment.js';
 export { runParallelMapWorkers } from './stages/parallelMapWorkers.js';
 export { runStructuredReduce } from './stages/structuredReduce.js';
 export { runStage0Ingest } from './stages/stage0Ingest.js';

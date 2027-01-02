@@ -1,11 +1,13 @@
 import mongoose from 'mongoose';
 import { LectureModel } from './models/lectureModel.js';
+import { PdfAssetModel } from './models/pdfAssetModel.js';
 import { PipelineJobModel, } from './models/pipelineJobModel.js';
-import { UserModel } from './models/userModel.js';
+import { UserModel, } from './models/userModel.js';
 let usingMongo = false;
 const memoryLectures = new Map();
 const memoryUsers = new Map();
 const memoryJobs = new Map();
+const memoryPdfAssets = new Map();
 export async function connectDatabase() {
     const uri = process.env.MONGODB_URI?.trim();
     if (!uri) {
@@ -75,6 +77,89 @@ export async function updateUserAiSettings(userId, aiSettings) {
     const next = { ...existing, aiSettings, updated_at };
     memoryUsers.set(userId, next);
     return next;
+}
+export async function updateUserStorageSettings(userId, storageSettings) {
+    const updated_at = new Date().toISOString();
+    if (usingMongo) {
+        const doc = await UserModel.findOneAndUpdate({ id: userId }, { $set: { storageSettings, updated_at } }, { new: true, lean: true });
+        return doc ?? null;
+    }
+    const existing = memoryUsers.get(userId);
+    if (!existing)
+        return null;
+    const next = { ...existing, storageSettings, updated_at };
+    memoryUsers.set(userId, next);
+    return next;
+}
+/* ======================================
+ * PDF Assets (MongoDB + memory fallback)
+ * ====================================== */
+export async function savePdfAsset(asset) {
+    if (usingMongo) {
+        await PdfAssetModel.findOneAndUpdate({ userId: asset.userId, file: asset.file }, asset, { upsert: true, new: true, lean: true });
+        return asset;
+    }
+    memoryPdfAssets.set(`${asset.userId}::${asset.file}`, asset);
+    return asset;
+}
+export async function getPdfAssetByFile(userId, file) {
+    if (usingMongo) {
+        const doc = await PdfAssetModel.findOne({ userId, file }).lean();
+        return doc ?? null;
+    }
+    return memoryPdfAssets.get(`${userId}::${file}`) ?? null;
+}
+export async function findCachedDbPdfAsset(userId, lectureSlug, sourceHash, templateId) {
+    if (usingMongo) {
+        const doc = await PdfAssetModel.findOne({
+            userId,
+            lecture_slug: lectureSlug,
+            source_render_doc_hash: sourceHash,
+            template_id: templateId,
+        })
+            .sort({ version: -1 })
+            .lean();
+        return doc ?? null;
+    }
+    const matches = [...memoryPdfAssets.values()]
+        .filter((a) => a.userId === userId &&
+        a.lecture_slug === lectureSlug &&
+        a.source_render_doc_hash === sourceHash &&
+        a.template_id === templateId)
+        .sort((a, b) => b.version - a.version);
+    return matches[0] ?? null;
+}
+export async function getNextDbPdfVersion(userId, lectureSlug) {
+    if (usingMongo) {
+        const doc = await PdfAssetModel.findOne({ userId, lecture_slug: lectureSlug })
+            .sort({ version: -1 })
+            .select({ version: 1 })
+            .lean();
+        return (doc?.version ?? 0) + 1;
+    }
+    let maxVersion = 0;
+    for (const asset of memoryPdfAssets.values()) {
+        if (asset.userId === userId && asset.lecture_slug === lectureSlug) {
+            maxVersion = Math.max(maxVersion, asset.version);
+        }
+    }
+    return maxVersion + 1;
+}
+export async function listPdfAssetsByUser(userId, lectureSlug) {
+    if (usingMongo) {
+        const filter = { userId };
+        if (lectureSlug)
+            filter.lecture_slug = lectureSlug;
+        const docs = await PdfAssetModel.find(filter)
+            .sort({ created_at: -1 })
+            .select({ record: 1 })
+            .lean();
+        return docs.map((d) => d.record);
+    }
+    return [...memoryPdfAssets.values()]
+        .filter((a) => a.userId === userId && (!lectureSlug || a.lecture_slug === lectureSlug))
+        .sort((a, b) => b.created_at.localeCompare(a.created_at))
+        .map((a) => a.record);
 }
 /* ==============================
  * Lectures (scoped by userId)
@@ -219,5 +304,6 @@ export function _clearInMemoryStoreForTests() {
     memoryLectures.clear();
     memoryUsers.clear();
     memoryJobs.clear();
+    memoryPdfAssets.clear();
 }
 //# sourceMappingURL=db.js.map

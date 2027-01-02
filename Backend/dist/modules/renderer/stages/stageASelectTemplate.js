@@ -45,7 +45,10 @@ export function runStageASelectTemplate(rawDocument, userTemplateOverride) {
     const document = validateRenderDocument(rawDocument);
     const typeCounts = {
         definition: 0,
+        history: 0,
+        behavior: 0,
         example: 0,
+        procedure: 0,
         aside: 0,
         correction: 0,
         continuation: 0,

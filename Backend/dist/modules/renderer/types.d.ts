@@ -3,22 +3,22 @@ import { z } from 'zod';
  * Module 2 Input Contract: the Render Document.
  * Strictly validated with NO silent coercion (rejects malformed payloads with exact field paths).
  */
-export declare const RenderSectionTypeSchema: z.ZodEnum<["definition", "example", "aside", "correction", "continuation"]>;
+export declare const RenderSectionTypeSchema: z.ZodEnum<["definition", "history", "behavior", "example", "procedure", "aside", "correction", "continuation"]>;
 export type RenderSectionType = z.infer<typeof RenderSectionTypeSchema>;
 export declare const RenderSectionSchema: z.ZodObject<{
     heading: z.ZodString;
-    type: z.ZodEnum<["definition", "example", "aside", "correction", "continuation"]>;
+    type: z.ZodEnum<["definition", "history", "behavior", "example", "procedure", "aside", "correction", "continuation"]>;
     content_markdown: z.ZodString;
     citation: z.ZodOptional<z.ZodNullable<z.ZodString>>;
     callout: z.ZodOptional<z.ZodNullable<z.ZodString>>;
 }, "strip", z.ZodTypeAny, {
-    type: "continuation" | "correction" | "definition" | "example" | "aside";
+    type: "continuation" | "correction" | "definition" | "history" | "behavior" | "example" | "procedure" | "aside";
     heading: string;
     content_markdown: string;
     callout?: string | null | undefined;
     citation?: string | null | undefined;
 }, {
-    type: "continuation" | "correction" | "definition" | "example" | "aside";
+    type: "continuation" | "correction" | "definition" | "history" | "behavior" | "example" | "procedure" | "aside";
     heading: string;
     content_markdown: string;
     callout?: string | null | undefined;
@@ -70,18 +70,18 @@ export declare const RenderDocumentSchema: z.ZodObject<{
     }>;
     sections: z.ZodArray<z.ZodObject<{
         heading: z.ZodString;
-        type: z.ZodEnum<["definition", "example", "aside", "correction", "continuation"]>;
+        type: z.ZodEnum<["definition", "history", "behavior", "example", "procedure", "aside", "correction", "continuation"]>;
         content_markdown: z.ZodString;
         citation: z.ZodOptional<z.ZodNullable<z.ZodString>>;
         callout: z.ZodOptional<z.ZodNullable<z.ZodString>>;
     }, "strip", z.ZodTypeAny, {
-        type: "continuation" | "correction" | "definition" | "example" | "aside";
+        type: "continuation" | "correction" | "definition" | "history" | "behavior" | "example" | "procedure" | "aside";
         heading: string;
         content_markdown: string;
         callout?: string | null | undefined;
         citation?: string | null | undefined;
     }, {
-        type: "continuation" | "correction" | "definition" | "example" | "aside";
+        type: "continuation" | "correction" | "definition" | "history" | "behavior" | "example" | "procedure" | "aside";
         heading: string;
         content_markdown: string;
         callout?: string | null | undefined;
@@ -120,7 +120,7 @@ export declare const RenderDocumentSchema: z.ZodObject<{
         timestamp_confidence?: "high" | "low" | undefined;
     };
     sections: {
-        type: "continuation" | "correction" | "definition" | "example" | "aside";
+        type: "continuation" | "correction" | "definition" | "history" | "behavior" | "example" | "procedure" | "aside";
         heading: string;
         content_markdown: string;
         callout?: string | null | undefined;
@@ -145,7 +145,7 @@ export declare const RenderDocumentSchema: z.ZodObject<{
         timestamp_confidence?: "high" | "low" | undefined;
     };
     sections: {
-        type: "continuation" | "correction" | "definition" | "example" | "aside";
+        type: "continuation" | "correction" | "definition" | "history" | "behavior" | "example" | "procedure" | "aside";
         heading: string;
         content_markdown: string;
         callout?: string | null | undefined;
@@ -300,6 +300,9 @@ export interface ExportRecord {
     page_count_rendered: number;
     exported_at: string;
     cached: boolean;
+    storage_mode?: 'local' | 'database' | 'supabase';
+    storage_path?: string;
+    storage_url?: string;
     qa_report: LayoutQAReport;
 }
 export declare class RenderValidationError extends Error {

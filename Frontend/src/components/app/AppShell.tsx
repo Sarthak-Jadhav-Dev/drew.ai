@@ -1,14 +1,15 @@
 import { AnimatePresence, motion } from 'motion/react';
-import { FileText, House, KeyRound, LogOut, Menu, PanelLeftClose, Plus, X } from 'lucide-react';
+import { Cloud, Database, FileText, HardDrive, House, KeyRound, LogOut, Menu, PanelLeftClose, Plus, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate, useOutletContext } from 'react-router-dom';
 import { api, getLocalByok } from '../../api';
 import { useAuth } from '../../lib/auth';
 import { cn } from '../../lib/utils';
-import type { HealthResponse, LectureSummary, PipelineJobSummary } from '../../types';
+import type { HealthResponse, LectureSummary, PipelineJobSummary, StorageMode } from '../../types';
 import { LogoMark } from '../ui/logo';
 import { ThemeToggle } from '../ui/theme-toggle';
 import { ByokSettingsModal } from './ByokSettingsModal';
+import { ByosSettingsModal } from './ByosSettingsModal';
 
 export interface ShellContext {
   lectures: LectureSummary[];
@@ -36,6 +37,17 @@ export function AppShell() {
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [byokOpen, setByokOpen] = useState(false);
   const [hasActiveByok, setHasActiveByok] = useState(false);
+  const [byosOpen, setByosOpen] = useState(false);
+  const [storageMode, setStorageMode] = useState<StorageMode>('local');
+
+  const refreshStorageBadge = useCallback(async () => {
+    try {
+      const res = await api.getStorageSettings();
+      setStorageMode(res.settings.mode);
+    } catch {
+      setStorageMode('local');
+    }
+  }, []);
 
   const refreshByokBadge = useCallback(async () => {
     const local = getLocalByok();
@@ -71,8 +83,9 @@ export function AppShell() {
   useEffect(() => {
     void refreshLectures();
     void refreshByokBadge();
+    void refreshStorageBadge();
     api.health().then(setHealth).catch(() => setHealth(null));
-  }, [refreshLectures, refreshByokBadge]);
+  }, [refreshLectures, refreshByokBadge, refreshStorageBadge]);
 
   useEffect(() => {
     localStorage.setItem(COLLAPSE_KEY, collapsed ? '1' : '0');
@@ -267,6 +280,29 @@ export function AppShell() {
           <div className="ml-auto flex items-center gap-2">
             <button
               type="button"
+              onClick={() => setByosOpen(true)}
+              className="inline-flex h-8 items-center gap-1.5 rounded-full border border-border bg-surface px-3 text-xs font-medium text-foreground transition-colors hover:bg-surface-2"
+              title="Configure PDF storage (Local, Database, or Supabase)"
+            >
+              {storageMode === 'supabase' ? (
+                <Cloud className="size-3.5 text-success" />
+              ) : storageMode === 'database' ? (
+                <Database className="size-3.5 text-ring" />
+              ) : (
+                <HardDrive className="size-3.5 text-muted" />
+              )}
+              <span className="hidden sm:inline">
+                {storageMode === 'supabase' ? 'Supabase' : storageMode === 'database' ? 'Database' : 'Storage'}
+              </span>
+              <span
+                className={cn(
+                  'size-1.5 rounded-full',
+                  storageMode === 'supabase' ? 'bg-success' : storageMode === 'database' ? 'bg-ring' : 'bg-muted/50'
+                )}
+              />
+            </button>
+            <button
+              type="button"
               onClick={() => setByokOpen(true)}
               className="inline-flex h-8 items-center gap-1.5 rounded-full border border-border bg-surface px-3 text-xs font-medium text-foreground transition-colors hover:bg-surface-2"
               title="Configure your own AI API key"
@@ -295,6 +331,11 @@ export function AppShell() {
           open={byokOpen}
           onClose={() => setByokOpen(false)}
           onChanged={() => void refreshByokBadge()}
+        />
+        <ByosSettingsModal
+          open={byosOpen}
+          onClose={() => setByosOpen(false)}
+          onChanged={(nextMode) => setStorageMode(nextMode)}
         />
       </div>
     </div>

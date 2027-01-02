@@ -123,6 +123,9 @@ export interface ExportRecord {
   exported_at: string;
   cached: boolean;
   download_url: string;
+  storage_mode?: StorageMode;
+  storage_path?: string;
+  storage_url?: string;
   qa_report: {
     passed: boolean;
     page_count_rendered: number;
@@ -269,6 +272,29 @@ export interface ByokTestResult {
   ok: boolean;
   provider: ByokProviderId;
   model: string;
+  latency_ms: number;
+  status_code?: number;
+  error?: string;
+}
+
+export type StorageMode = 'local' | 'database' | 'supabase';
+
+export interface PublicStorageSettings {
+  mode: StorageMode;
+  supabase: {
+    projectUrl: string;
+    bucket: string;
+    folderPrefix: string;
+    isPublic: boolean;
+    keyPreview: string;
+  } | null;
+  updated_at: string;
+}
+
+export interface SupabaseTestResult {
+  ok: boolean;
+  projectUrl: string;
+  bucket: string;
   latency_ms: number;
   status_code?: number;
   error?: string;

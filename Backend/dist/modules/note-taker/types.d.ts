@@ -224,11 +224,13 @@ export declare const SupersessionProposalSchema: z.ZodObject<{
     repair_span?: string | undefined;
 }>;
 export type SupersessionProposal = z.infer<typeof SupersessionProposalSchema>;
+export declare const SectionKindSchema: z.ZodEnum<["definition", "history", "behavior", "example", "procedure", "aside", "correction", "continuation"]>;
+export type SectionKind = z.infer<typeof SectionKindSchema>;
 export declare const PageHeadingSchema: z.ZodObject<{
     heading: z.ZodString;
     type: z.ZodEnum<["new_topic", "continuation", "elaboration", "correction"]>;
     content_markdown: z.ZodString;
-    section_kind: z.ZodOptional<z.ZodEnum<["definition", "example", "aside", "correction", "continuation"]>>;
+    section_kind: z.ZodOptional<z.ZodEnum<["definition", "history", "behavior", "example", "procedure", "aside", "correction", "continuation"]>>;
     callout: z.ZodOptional<z.ZodNullable<z.ZodString>>;
     links: z.ZodDefault<z.ZodArray<z.ZodObject<{
         concept_id: z.ZodString;
@@ -292,7 +294,7 @@ export declare const PageHeadingSchema: z.ZodObject<{
         verification_confidence?: number | undefined;
     }[];
     citation_ts?: string | undefined;
-    section_kind?: "continuation" | "correction" | "definition" | "example" | "aside" | undefined;
+    section_kind?: "continuation" | "correction" | "definition" | "history" | "behavior" | "example" | "procedure" | "aside" | undefined;
     callout?: string | null | undefined;
 }, {
     type: "continuation" | "new_topic" | "elaboration" | "correction";
@@ -307,7 +309,7 @@ export declare const PageHeadingSchema: z.ZodObject<{
         repair_span?: string | undefined;
     } | null | undefined;
     citation_ts?: string | undefined;
-    section_kind?: "continuation" | "correction" | "definition" | "example" | "aside" | undefined;
+    section_kind?: "continuation" | "correction" | "definition" | "history" | "behavior" | "example" | "procedure" | "aside" | undefined;
     callout?: string | null | undefined;
     links?: {
         concept_id: string;
@@ -353,7 +355,7 @@ export declare const PageNoteSchema: z.ZodObject<{
         heading: z.ZodString;
         type: z.ZodEnum<["new_topic", "continuation", "elaboration", "correction"]>;
         content_markdown: z.ZodString;
-        section_kind: z.ZodOptional<z.ZodEnum<["definition", "example", "aside", "correction", "continuation"]>>;
+        section_kind: z.ZodOptional<z.ZodEnum<["definition", "history", "behavior", "example", "procedure", "aside", "correction", "continuation"]>>;
         callout: z.ZodOptional<z.ZodNullable<z.ZodString>>;
         links: z.ZodDefault<z.ZodArray<z.ZodObject<{
             concept_id: z.ZodString;
@@ -417,7 +419,7 @@ export declare const PageNoteSchema: z.ZodObject<{
             verification_confidence?: number | undefined;
         }[];
         citation_ts?: string | undefined;
-        section_kind?: "continuation" | "correction" | "definition" | "example" | "aside" | undefined;
+        section_kind?: "continuation" | "correction" | "definition" | "history" | "behavior" | "example" | "procedure" | "aside" | undefined;
         callout?: string | null | undefined;
     }, {
         type: "continuation" | "new_topic" | "elaboration" | "correction";
@@ -432,7 +434,7 @@ export declare const PageNoteSchema: z.ZodObject<{
             repair_span?: string | undefined;
         } | null | undefined;
         citation_ts?: string | undefined;
-        section_kind?: "continuation" | "correction" | "definition" | "example" | "aside" | undefined;
+        section_kind?: "continuation" | "correction" | "definition" | "history" | "behavior" | "example" | "procedure" | "aside" | undefined;
         callout?: string | null | undefined;
         links?: {
             concept_id: string;
@@ -493,7 +495,7 @@ export declare const PageNoteSchema: z.ZodObject<{
             verification_confidence?: number | undefined;
         }[];
         citation_ts?: string | undefined;
-        section_kind?: "continuation" | "correction" | "definition" | "example" | "aside" | undefined;
+        section_kind?: "continuation" | "correction" | "definition" | "history" | "behavior" | "example" | "procedure" | "aside" | undefined;
         callout?: string | null | undefined;
     }[];
     timestamp_range: [number, number];
@@ -522,7 +524,7 @@ export declare const PageNoteSchema: z.ZodObject<{
             repair_span?: string | undefined;
         } | null | undefined;
         citation_ts?: string | undefined;
-        section_kind?: "continuation" | "correction" | "definition" | "example" | "aside" | undefined;
+        section_kind?: "continuation" | "correction" | "definition" | "history" | "behavior" | "example" | "procedure" | "aside" | undefined;
         callout?: string | null | undefined;
         links?: {
             concept_id: string;
@@ -639,7 +641,7 @@ export interface DriftReport {
  * Shared Render Document Contract (Module 2 Section 4).
  * Module 1 Export Compiler emits strictly this shape.
  */
-export declare const RenderSectionTypeSchema: z.ZodEnum<["definition", "example", "aside", "correction", "continuation"]>;
+export declare const RenderSectionTypeSchema: z.ZodEnum<["definition", "history", "behavior", "example", "procedure", "aside", "correction", "continuation"]>;
 export type RenderSectionType = z.infer<typeof RenderSectionTypeSchema>;
 export declare const RenderDocumentSchema: z.ZodObject<{
     title: z.ZodString;
@@ -664,18 +666,18 @@ export declare const RenderDocumentSchema: z.ZodObject<{
     }>;
     sections: z.ZodArray<z.ZodObject<{
         heading: z.ZodString;
-        type: z.ZodEnum<["definition", "example", "aside", "correction", "continuation"]>;
+        type: z.ZodEnum<["definition", "history", "behavior", "example", "procedure", "aside", "correction", "continuation"]>;
         content_markdown: z.ZodString;
         citation: z.ZodOptional<z.ZodNullable<z.ZodString>>;
         callout: z.ZodOptional<z.ZodNullable<z.ZodString>>;
     }, "strip", z.ZodTypeAny, {
-        type: "continuation" | "correction" | "definition" | "example" | "aside";
+        type: "continuation" | "correction" | "definition" | "history" | "behavior" | "example" | "procedure" | "aside";
         heading: string;
         content_markdown: string;
         callout?: string | null | undefined;
         citation?: string | null | undefined;
     }, {
-        type: "continuation" | "correction" | "definition" | "example" | "aside";
+        type: "continuation" | "correction" | "definition" | "history" | "behavior" | "example" | "procedure" | "aside";
         heading: string;
         content_markdown: string;
         callout?: string | null | undefined;
@@ -714,7 +716,7 @@ export declare const RenderDocumentSchema: z.ZodObject<{
         timestamp_confidence?: "high" | "low" | undefined;
     };
     sections: {
-        type: "continuation" | "correction" | "definition" | "example" | "aside";
+        type: "continuation" | "correction" | "definition" | "history" | "behavior" | "example" | "procedure" | "aside";
         heading: string;
         content_markdown: string;
         callout?: string | null | undefined;
@@ -739,7 +741,7 @@ export declare const RenderDocumentSchema: z.ZodObject<{
         timestamp_confidence?: "high" | "low" | undefined;
     };
     sections: {
-        type: "continuation" | "correction" | "definition" | "example" | "aside";
+        type: "continuation" | "correction" | "definition" | "history" | "behavior" | "example" | "procedure" | "aside";
         heading: string;
         content_markdown: string;
         callout?: string | null | undefined;
@@ -774,6 +776,7 @@ export interface NoteTakerConfig {
     checkpointEveryPages: number;
     workerConcurrency: number;
     driftOverlapThreshold: number;
+    enableEnrichment: boolean;
     maxLlmCalls: number;
     maxVerificationRetries: number;
     correctionCues: string[];

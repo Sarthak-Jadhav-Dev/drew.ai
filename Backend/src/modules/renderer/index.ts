@@ -46,6 +46,41 @@ export function previewRenderedLecture(
   return { selection, context, html };
 }
 
+export interface RenderedPdfBufferResult {
+  selection: StageASelectionResult;
+  lectureSlug: string;
+  sourceHash: string;
+  pdfBuffer: Buffer;
+  qaReport: import('./types.js').LayoutQAReport;
+}
+
+/**
+ * Stages A -> B -> C -> D returning the validated PDF Buffer in memory
+ * (reused by Database and Supabase BYOS storage backends).
+ */
+export async function renderLectureToPdfBuffer(
+  rawDocument: unknown,
+  options: { templateId?: TemplateId } = {}
+): Promise<RenderedPdfBufferResult> {
+  const selection = runStageASelectTemplate(rawDocument, options.templateId);
+  const lectureSlug = slugify(selection.document.title);
+  const sourceHash = computeRenderDocHash(selection.document, selection.template_id);
+
+  // Stage B — Pure Field Mapping -> TemplateContext
+  const context = runStageBMapFields(selection.document, selection.template_id);
+
+  // Stage C & D — Render PDF + Deterministic Layout QA in headless Chromium
+  const { pdfBuffer, qaReport } = await runStageCRenderWithQA(context);
+  if (!qaReport.passed) {
+    throw new LayoutQAError(
+      `PDF layout QA failed with ${qaReport.issues.length} issue(s): ${qaReport.issues.map((i) => i.message).join(' | ')}`,
+      qaReport
+    );
+  }
+
+  return { selection, lectureSlug, sourceHash, pdfBuffer, qaReport };
+}
+
 /**
  * Full Module 2 Pipeline (Stages A -> B -> C -> D -> E).
  * Consumes ONLY the Render Document contract. Zero LLM calls.
@@ -69,17 +104,9 @@ export async function renderLectureToPdf(
     }
   }
 
-  // Stage B — Pure Field Mapping -> TemplateContext
-  const context = runStageBMapFields(selection.document, selection.template_id);
-
-  // Stage C & D — Render PDF + Deterministic Layout QA in headless Chromium
-  const { pdfBuffer, qaReport } = await runStageCRenderWithQA(context);
-  if (!qaReport.passed) {
-    throw new LayoutQAError(
-      `PDF layout QA failed with ${qaReport.issues.length} issue(s): ${qaReport.issues.map((i) => i.message).join(' | ')}`,
-      qaReport
-    );
-  }
+  const { pdfBuffer, qaReport } = await renderLectureToPdfBuffer(rawDocument, {
+    templateId: selection.template_id,
+  });
 
   // Stage E — Atomic Versioned Export
   return runStageESaveVersionedExport({
